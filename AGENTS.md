@@ -86,8 +86,8 @@ Waiting on checks is most of an agent's wall time: from 2026-10-28 to 2026-11-05
 - One test command per round. Put every test file the round needs in one call: each separate backend `pytest` call spends 15 to 30 seconds importing the app before it runs a single test.
 - Backend unit and integration runs take `-n 8`, as CI does. `-m db` runs stay serial, as CI runs them.
 - While fixing a failure, re-run only the failing test ids, not the whole batch. Never re-run a command when nothing it covers has changed since its last run.
-- A commit CI already passed is not re-tested locally: read `gh pr checks` and the run's log instead. Run locally only what changed after that commit, or what CI does not run (an agent-loop eval target outside the sample, e2e).
-- One push per batch of fixes: fix every failure you already know about, run the checks once, then push. Each push restarts 7 to 15 minutes of CI and draws a new eval sample, so a push per small fix costs more than it saves.
+- A commit CI already passed is not re-tested locally: read `gh pr checks` and the run's log instead. Run locally only what changed after that commit, or what CI does not run (an eval scenario the PR did not change, e2e).
+- One push per batch of fixes: fix every failure you already know about, run the checks once, then push. Each push restarts 7 to 15 minutes of CI, so a push per small fix costs more than it saves.
 - A failure that is not the branch's is shown once, then left: run it on untouched `development` and on the branch, and when it fails the same way on both, name it in the report and move on. No digging into its cause and no fix in this branch unless Aakif asks for one. An eval red follows `skills/fix/evals.md`, where that one showing is the side-by-side measurement and the standing-red draft.
 - While waiting on CI or a long run, say once what you are waiting on, then write again only when something changed (a check finished, a run failed). A poll that finds nothing new sends no message.
 - A run expected to take more than a minute goes in the background; keep working and read the result when it finishes.

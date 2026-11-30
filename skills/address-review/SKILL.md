@@ -1,6 +1,6 @@
 ---
 name: address-review
-description: Work through the review comments left on a pull request. It verifies every finding against the current code and reports which are real, asks the user only the product calls, then fixes the confirmed findings, pushes the branch, posts a reply on every finding, and gets the PR's required (blocking) CI checks green - the backend's Eval sample is not one - without stopping for a go. Use when the user asks to verify, check, triage, or address PR review comments or feedback.
+description: Work through the review comments left on a pull request. It verifies every finding against the current code and reports which are real, asks the user only the product calls, then fixes the confirmed findings, pushes the branch, posts a reply on every finding, and gets the PR's required (blocking) CI checks green - the backend's Eval gate is not one - without stopping for a go. Use when the user asks to verify, check, triage, or address PR review comments or feedback.
 ---
 
 Target: $ARGUMENTS. A PR number or URL is the PR; a trailing `check` (or a request to only verify) stops after step 1. Nothing means the PR this conversation is about (`Shared skill arguments` in `~/.agents/AGENTS.md`), else the open PR for the current branch (`gh pr view --json number`); if there is none, say so and stop. The repo is the one in the current directory.
@@ -10,7 +10,7 @@ Two steps, always in order:
 1. **Verify**: read every open finding, check it against the code as it is now, report. Nothing changes during this step: no edits, no commits, no GitHub replies, no resolved threads.
 2. **Address**: follows straight on, with no go to wait for, unless the target said `check` or step 1 found nothing to fix (then step 1's report ends the run). Its one stop is the product calls, asked in a single round before any code changes.
 
-Flow: this is the author's side of a review round. The findings come from reviewers' threads (or a `/review` the user points at); `/verify-fixes <pr>` in a fresh conversation is the second pair of eyes on what this skill fixed, and sends the next round back here (`Back to /address-review`) until its closing pass, from round 3 on, ends it. A round ends with the PR's required CI checks green on the pushed head ("Clear the required checks", below); `/fix <pr>` keeps it green afterwards and owns the rest of CI: the `Eval sample`, which is not a required check, and rebases nobody asked for. Where this skill works (a worktree on the PR branch) is where `/pickup` started and where `/cleanup` finishes.
+Flow: this is the author's side of a review round. The findings come from reviewers' threads (or a `/review` the user points at); `/verify-fixes <pr>` in a fresh conversation is the second pair of eyes on what this skill fixed, and sends the next round back here (`Back to /address-review`) until its closing pass, from round 3 on, ends it. A round ends with the PR's required CI checks green on the pushed head ("Clear the required checks", below); `/fix <pr>` keeps it green afterwards and owns the rest of CI: the `Eval gate`, which is not a required check, and rebases nobody asked for. Where this skill works (a worktree on the PR branch) is where `/pickup` started and where `/cleanup` finishes.
 
 ## Step 1: verify
 
@@ -22,7 +22,7 @@ gh pr diff <pr>
 gh pr checks <pr> --required
 ```
 
-The last one is GitHub's own list of the checks that block the merge (on the backend's `development`: Unit, Integration, Markers, Check and the PR title check; `Eval sample` is not on it). A required check already red on the head is part of this round's work, fixed in the same push as the findings.
+The last one is GitHub's own list of the checks that block the merge (on the backend's `development`: Unit, Integration, Markers, Check and the PR title check; `Eval gate` is not on it). A required check already red on the head is part of this round's work, fixed in the same push as the findings.
 
 Inline review threads, with resolved and outdated state (the REST comments API cannot tell you either):
 
@@ -97,7 +97,7 @@ A frontend PR (`envoyai-web`, `envoyai-chrome-plugin`, `envoyai-chat-ui`) whose 
 
 ### Clear the required checks
 
-The round is not done until every required check passes on the pushed head. Required means `gh pr checks <pr> --required`, read live; a check that is not on it (the backend's `Eval sample` above all) never holds the round: it is not waited on and not fixed here, that is `/fix`'s, and the report only names it when it is red.
+The round is not done until every required check passes on the pushed head. Required means `gh pr checks <pr> --required`, read live; a check that is not on it (the backend's `Eval gate` above all) never holds the round: it is not waited on and not fixed here, that is `/fix`'s, and the report only names it when it is red.
 
 - Wait for them: `gh pr checks <pr> --required --watch`, in the background where the client allows (the backend's Unit takes about 5 minutes). Pending or `UNKNOWN` is still running.
 - A PR that conflicts with its base (`mergeable` CONFLICTING, `mergeStateStatus` DIRTY) runs no checks: rebase it first, following `~/.agents/skills/fix/rebase.md`.
@@ -114,7 +114,7 @@ not done: <anything skipped or blocked, and why>
 pushed: <branch> at <head> (<n> commits)
 screenshots: <refreshed on the ticket | unchanged | not a frontend PR>
 replies: <the reply URLs>
-checks: <required: all pass | <name> red: <why, what was tried>>; not required: <Eval sample pass / red / still running, not waited on>
+checks: <required: all pass | <name> red: <why, what was tried>>; not required: <Eval gate pass / red / still running, not waited on>
 next: /verify-fixes <pr> in a fresh conversation
 ```
 
