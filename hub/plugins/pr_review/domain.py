@@ -31,6 +31,7 @@ import re
 import signal
 import sqlite3
 import time
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -378,6 +379,25 @@ async def command(args: list[str], *, cwd=None, output: Path | None = None, time
 
 async def github(cfg, endpoint, *args):
     return json.loads(await command([cfg["gh"], "api", endpoint, *args]))
+
+
+async def approvals(cfg, prs: list[tuple[str, int]]) -> dict[tuple[str, int], tuple[str, float | None]]:
+    """Each PR's state and when the owner approved it (None while their last verdict is not an approval)."""
+    parts = []
+    for index, (repo, number) in enumerate(prs):
+        owner, name = repo.split("/", 1)
+        parts.append(f"p{index}:repository(owner:{json.dumps(owner)},name:{json.dumps(name)}){{pullRequest(number:{number})"
+                     "{state reviews(last:1,author:$login,states:[APPROVED,CHANGES_REQUESTED,DISMISSED])"
+                     "{nodes{state submittedAt}}}}")
+    query = "query($login:String!){" + " ".join(parts) + "}"
+    data = (await github(cfg, "graphql", "-f", f"query={query}", "-f", f"login={cfg['github_login']}"))["data"]
+    found = {}
+    for index, pr in enumerate(prs):
+        pull = data[f"p{index}"]["pullRequest"]
+        last = (pull["reviews"]["nodes"] or [None])[-1]
+        approved = last and last["state"] == "APPROVED"
+        found[pr] = (pull["state"], datetime.fromisoformat(last["submittedAt"]).timestamp() if approved else None)
+    return found
 
 
 def job_key(repo, number, head, base):

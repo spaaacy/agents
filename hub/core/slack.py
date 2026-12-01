@@ -193,6 +193,16 @@ class SlackService:
         except Exception:  # noqa: BLE001 - a missing reaction is cosmetic
             pass
 
+    def add_reaction(self, channel: str, ts: str, name: str, *, as_user: bool = False) -> str:
+        """Add a reaction and say how it went: "added", "already_reacted", or Slack's error code."""
+        from slack_sdk.errors import SlackApiError
+
+        try:
+            self.client(as_user).reactions_add(channel=channel, timestamp=ts, name=name)
+            return "added"
+        except SlackApiError as error:
+            return str(error.response.get("error") or error)
+
     def dm_owner(self, text: str, thread_ts: str | None = None) -> str | None:
         """Post in the bot's DM with the owner."""
         if not self.bot_dm:

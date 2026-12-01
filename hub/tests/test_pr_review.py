@@ -624,6 +624,114 @@ class FakeSlack:
         return self.post(self.bot_dm, text, thread_ts)
 
 
+class CheckOff(unittest.TestCase):
+    """The owner's check mark on a #devs message once they approved every PR it asked them for."""
+    NOW = 1_796_000_000.0
+    CHANNEL = 'C0B2JHDCQ6M'
+    tearDown = Handle.tearDown
+
+    def setUp(self):
+        Handle.setUp(self)
+        self.slack = self.hub.slack = FakeSlack()
+        self.slack.user_web = object()
+        self.slack.reactions, self.slack.answer = [], 'added'
+
+        def add_reaction(channel, ts, name, *, as_user=False):
+            self.slack.reactions.append((channel, ts, name, as_user))
+            return self.slack.answer
+
+        self.slack.add_reaction = add_reaction
+        db = self.plugin.db()
+        with db:
+            db.execute("DELETE FROM requests")
+        db.close()
+        self.prs = {}
+
+    def ask(self, ts, *numbers, source=None):
+        db = self.plugin.db()
+        with db:
+            for number in numbers:
+                db.execute("INSERT INTO requests(message_ts,repo,number,source) VALUES (?,?,?,?)",
+                           (ts, 'envoy-ai/envoyai-backend', number, source))
+        db.close()
+
+    def look(self, now=None):
+        async def approvals(cfg, prs):
+            found = {pr: self.prs[pr[1]] for pr in prs}
+            if any(isinstance(value, Exception) for value in found.values()):
+                raise next(value for value in found.values() if isinstance(value, Exception))
+            return found
+
+        self.plugin._approvals_at = 0.0
+        db = self.plugin.db()
+        try:
+            with patch.object(domain, 'approvals', side_effect=approvals):
+                return asyncio.run(self.plugin.check_off(db, self.plugin.domain_cfg(), now or self.NOW))
+        finally:
+            db.close()
+
+    def test_checks_once_every_pr_in_the_message_is_approved(self):
+        ts = f'{self.NOW - 3600:.6f}'
+        self.ask(ts, 1, 2)
+        self.prs = {1: ('OPEN', self.NOW - 60), 2: ('OPEN', None)}
+        self.assertEqual(self.look(), [], 'one of the two still waits')
+        self.prs[2] = ('MERGED', self.NOW)
+        self.assertEqual(self.look(), [ts])
+        self.assertEqual(self.slack.reactions, [(self.CHANNEL, ts, 'white_check_mark', True)])
+        self.assertEqual(self.look(), [], 'checked off once')
+        self.assertEqual(len(self.slack.reactions), 1)
+
+    def test_what_is_not_an_approval(self):
+        old, shut, dm, stale = (f'{self.NOW - s:.6f}' for s in (15 * 86400, 900, 800, 700))
+        self.ask(old, 1)
+        self.ask(shut, 2)
+        self.ask(dm, 3, source='dm')
+        self.ask(stale, 4)
+        self.prs = {1: ('OPEN', self.NOW), 2: ('CLOSED', None), 3: ('OPEN', self.NOW), 4: ('OPEN', self.NOW - 5000)}
+        self.assertEqual(self.look(), [], 'too old, closed unapproved, a !review, approved before the message')
+        self.assertEqual(self.slack.reactions, [])
+        self.prs[4] = ('OPEN', self.NOW)
+        self.assertEqual(self.look(), [stale])
+
+    def test_a_pr_closed_unapproved_does_not_hold_back_the_approved_one(self):
+        ts = f'{self.NOW - 3600:.6f}'
+        self.ask(ts, 1, 2)
+        self.prs = {1: ('MERGED', self.NOW - 60), 2: ('CLOSED', None)}
+        self.assertEqual(self.look(), [ts])
+
+    def test_trouble_is_tried_again_and_never_blocks_another_message(self):
+        broken, fine = f'{self.NOW - 900:.6f}', f'{self.NOW - 800:.6f}'
+        self.ask(broken, 1)
+        self.ask(fine, 2)
+        self.prs = {1: RuntimeError('gone'), 2: ('OPEN', self.NOW)}
+        self.slack.answer = 'ratelimited'
+        self.assertEqual(self.look(), [])
+        self.slack.answer = 'added'
+        self.assertEqual(self.look(), [fine])
+        self.prs[1] = ('OPEN', self.NOW)
+        self.slack.answer = 'already_reacted'  # the owner got there first
+        self.look()
+        count = len(self.slack.reactions)
+        self.look()
+        self.assertEqual(len(self.slack.reactions), count, 'settled')
+        self.slack.user_web = None
+        self.ask(f'{self.NOW - 10:.6f}', 2)
+        self.assertEqual(self.look(), [], 'never as the bot')
+
+    def test_reads_the_last_verdict_per_pr(self):
+        def node(state, *verdicts):
+            return {'pullRequest': {'state': state, 'reviews': {'nodes': [
+                {'state': verdict, 'submittedAt': '2026-11-25T20:58:35Z'} for verdict in verdicts]}}}
+        answer = {'data': {'p0': node('MERGED', 'APPROVED'), 'p1': node('OPEN', 'CHANGES_REQUESTED'),
+                           'p2': node('OPEN', 'DISMISSED'), 'p3': node('OPEN')}}
+        prs = [('envoy-ai/envoyai-backend', n) for n in range(4)]
+        with patch.object(domain, 'github', new_callable=AsyncMock, return_value=answer) as gh:
+            found = asyncio.run(domain.approvals(self.plugin.domain_cfg(), prs))
+        self.assertEqual([found[pr] for pr in prs],
+                         [('MERGED', 1795640315.0), ('OPEN', None), ('OPEN', None), ('OPEN', None)])
+        self.assertIn('login=', gh.call_args.args[-1])
+
+
 class DraftButtons(Handle):
     def setUp(self):
         super().setUp()

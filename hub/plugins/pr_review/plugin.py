@@ -37,6 +37,9 @@ HERE = Path(__file__).resolve().parent
 CLAUDE_SETTINGS = HERE / "claude-settings.json"
 OLD_DB = Path.home() / ".agents" / "slack-pr-review" / "state" / "state.sqlite3"
 LOG = domain.LOG
+CHECK_MARK = "white_check_mark"          # what a reviewer puts on a #devs message once their approval is in
+APPROVAL_POLL_SECONDS = 180
+APPROVAL_WINDOW_SECONDS = 14 * 86400     # how long after the message an approval is still looked for
 
 
 class Cancelled(Exception):
@@ -91,6 +94,7 @@ class PrReview(Plugin):
     title = "PR reviews from #devs"
     priority = 30
     max_concurrent = 1
+    _approvals_at = 0.0  # when the approvals were last looked up
 
     # ------------------------------------------------------------------ config and state
 
@@ -182,6 +186,10 @@ class PrReview(Plugin):
                                 await slack.close()
                                 slack = None
                         self.enqueue_queued(db)
+                        try:
+                            await self.check_off(db, cfg)
+                        except Exception:  # noqa: BLE001 - the check is a courtesy; the next round tries again
+                            LOG.warning("could not look for approvals to check off", exc_info=True)
                 finally:
                     db.close()
                 await asyncio.to_thread(self.hub.stopping.wait, cfg["poll_seconds"])
@@ -206,6 +214,48 @@ class PrReview(Plugin):
             "url": f"https://github.com/{repo}/pull/{number}", "channel": cfg["channel_id"],
             "direct": row["source"] == "dm", "reply": reply_target(row),
         }, dedupe=f"{row['message_ts']}:{repo}:{number}")
+
+    # ------------------------------------------------------------------ the check on a #devs message
+
+    async def check_off(self, db: sqlite3.Connection, cfg: dict[str, Any], now: float | None = None) -> list[str]:
+        """A check mark, as the owner, on each #devs message once they have approved every PR it asked them for,
+        the way everyone in #devs uses it. A PR closed without their approval is not waited for. An approval from
+        before the message does not count: the message asks for a new look. Returns the messages just checked off."""
+        now = time.time() if now is None else now
+        slack = self.hub.slack
+        if slack is None or slack.user_web is None or now - self._approvals_at < APPROVAL_POLL_SECONDS:
+            return []
+        self._approvals_at = now
+        oldest = now - APPROVAL_WINDOW_SECONDS
+        settled = {ts: how for ts, how in self.get("checked_off", {}).items() if float(ts) >= oldest}
+        waiting: dict[str, list[tuple[str, int]]] = {}
+        for row in db.execute("SELECT message_ts, repo, number FROM requests WHERE source IS NULL "
+                              "AND CAST(message_ts AS REAL) >= ? ORDER BY id", (oldest,)):
+            if row["message_ts"] not in settled:
+                waiting.setdefault(row["message_ts"], []).append((row["repo"], row["number"]))
+        done = []
+        for ts, prs in waiting.items():
+            try:
+                found = await domain.approvals(cfg, prs)
+            except Exception as error:  # noqa: BLE001 - one unreadable PR must not hold up the other messages
+                LOG.warning("could not read the approvals for message %s: %s", ts, error)
+                continue
+            approved = [at is not None and at >= float(ts) for _, at in found.values()]
+            if not all(ok or state != "OPEN" for ok, (state, _) in zip(approved, found.values())):
+                continue
+            if any(approved):
+                how = await asyncio.to_thread(slack.add_reaction, cfg["channel_id"], ts, CHECK_MARK, as_user=True)
+                if how not in ("added", "already_reacted", "message_not_found"):
+                    LOG.warning("could not check off message %s: %s", ts, how)
+                    continue
+                LOG.info("checked off message %s (%s)", ts, how)
+                if how == "added":
+                    done.append(ts)
+            else:
+                how = "closed without an approval"
+            settled[ts] = how
+            self.put("checked_off", settled)
+        return done
 
     # ------------------------------------------------------------------ asked for in the DM: !review
 
