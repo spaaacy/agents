@@ -22,13 +22,16 @@ class Notebook(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def test_the_real_start_corrects_a_late_mark(self):
+        # Around the real clock: marks with no start are stamped now, so fixed dates would stop lining up.
+        began = datetime.now(UTC).replace(microsecond=0) - timedelta(days=7)
+        following = began + timedelta(days=14)
         notes.mark_shift(True)  # noticed at hub start
-        self.assertIsNotNone(notes.mark_shift(True, start=T0))  # the schedule says it began earlier
-        self.assertIsNone(notes.mark_shift(True, start=T0))
-        self.assertEqual(notes.shift(notes.entries()), (T0, None))
+        self.assertIsNotNone(notes.mark_shift(True, start=began))  # the schedule says it began earlier
+        self.assertIsNone(notes.mark_shift(True, start=began))
+        self.assertEqual(notes.shift(notes.entries()), (began, None))
         notes.mark_shift(False)
-        notes.mark_shift(True, start=T0 + timedelta(days=14))
-        self.assertEqual(notes.shift(notes.entries()), (T0 + timedelta(days=14), None), "a new shift after an end")
+        notes.mark_shift(True, start=following)
+        self.assertEqual(notes.shift(notes.entries()), (following, None), "a new shift after an end")
 
     def test_shifts_are_marked_only_when_they_change(self):
         self.assertIsNotNone(notes.mark_shift(True))

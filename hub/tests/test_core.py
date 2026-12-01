@@ -165,13 +165,8 @@ class StartedLines(unittest.TestCase):
         from hub.plugins.linear_sweep.plugin import LinearSweep
 
         plugin = self.plugin(LinearSweep)
-        self.assertEqual(self.line(plugin, "daily sweep", {"trigger": "daily"}), "running the daily Linear sweep")
-        promos = [{"repo": f"envoy-ai/r{n}", "number": n, "branch": "production"} for n in (1, 2, 3)]
-        self.assertEqual(self.line(plugin, "x", {"trigger": "release", "promotions": promos[:1]}),
-                         "running a Linear sweep, r1 #1 to production shipped")
-        self.assertEqual(self.line(plugin, "x", {"trigger": "release", "promotions": promos}),
-                         "running a Linear sweep, r1 #1 to production, r2 #2 to production and 1 more shipped")
-        self.assertIsNone(self.line(plugin, "sweep by hand", {"trigger": "manual"}))
+        for trigger in ("daily", "release", "manual"):
+            self.assertIsNone(self.line(plugin, "a sweep", {"trigger": trigger}))
 
     def test_background(self):
         from hub.plugins.background.plugin import Background
