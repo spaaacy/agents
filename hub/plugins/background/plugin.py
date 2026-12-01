@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 from ...core import agent
 from ...core.plugin import Check, JobContext, Plugin
+from ...core.slack import escape
 from ...core.store import Job, JobResult
 from ...core.voice import turn_reminder
 from ..slack_ask.plugin import button_label, split_proposals
@@ -80,6 +81,12 @@ class Background(Plugin):
         return {"bg": self.cmd_bg}
 
     # ------------------------------------------------------------------ running
+
+    def started_line(self, job: Job) -> str | None:
+        source = job.payload.get("source")
+        if job.payload.get("changes") or not source:
+            return None  # it asks for an OK right away, or `!bg` was answered with the job id
+        return f"started a background task: {escape(job.title)} _(from {escape(source)})_"
 
     def handle(self, job: Job, ctx: JobContext) -> JobResult:
         payload = job.payload

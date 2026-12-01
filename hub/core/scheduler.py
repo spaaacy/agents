@@ -69,6 +69,7 @@ class Scheduler:
             self.cancels[job.id] = cancel
         started = time.time()
         log.info("running %s (%s): %s", job.id, job.plugin, job.title)
+        self._tell_started(plugin, job)
         try:
             ctx = JobContext(self.hub, plugin, job, run_dir, cancel)
             if job.payload.get("action"):  # a button the owner tapped (actions.py)
@@ -89,3 +90,16 @@ class Scheduler:
         log.info("finished %s: %s in %.0fs%s", job.id, result.status, time.time() - started,
                  f" ({result.error})" if result.error else "")
         self.hub.publish({"type": "job", "id": job.id, "status": result.status})
+
+    def _tell_started(self, plugin, job) -> None:
+        """DM the owner one line as a job starts. A tapped button and a retry are theirs, and both answered on
+        the spot, so they get none. Slack being down never stops the job."""
+        slack = self.hub.slack
+        if slack is None or job.retry_of or job.payload.get("action"):
+            return
+        try:
+            line = plugin.started_line(job)
+            if line:
+                slack.dm_owner(line)
+        except Exception:  # noqa: BLE001 - the job runs either way, and the dashboard shows it
+            log.warning("could not DM that %s started", job.id, exc_info=True)

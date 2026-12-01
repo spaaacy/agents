@@ -19,6 +19,15 @@ log = logging.getLogger("hub.slack")
 Handler = Callable[[dict[str, Any]], None]
 
 
+def escape(text: str) -> str:
+    """Plain text made safe for a Slack message: a title's <, > or & is never read as a link or a mention."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def slack_link(url: str | None, text: str) -> str:
+    return f"<{url}|{escape(text)}>" if url else escape(text)
+
+
 def keychain(service: str) -> str | None:
     result = subprocess.run(["security", "find-generic-password", "-s", service, "-w"],
                             capture_output=True, text=True)

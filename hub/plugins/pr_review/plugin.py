@@ -29,6 +29,7 @@ from typing import Any, Callable
 
 from ...core import agent, controls, engine
 from ...core.plugin import Check, JobContext, Plugin
+from ...core.slack import slack_link
 from ...core.store import Job, JobResult
 from . import domain
 
@@ -267,6 +268,11 @@ class PrReview(Plugin):
             self.log.warning("could not send the review outcome", exc_info=True)
 
     # ------------------------------------------------------------------ one review
+
+    def started_line(self, job: Job) -> str | None:
+        if job.payload.get("direct"):
+            return None  # `!review` was answered with "on it"
+        return f"reviewing {slack_link(job.payload.get('url'), job.title.split('/', 1)[-1])}"
 
     def handle(self, job: Job, ctx: JobContext) -> JobResult:
         return asyncio.run(self._handle(job, ctx))

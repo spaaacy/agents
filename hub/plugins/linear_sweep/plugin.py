@@ -23,6 +23,7 @@ from typing import Any, Callable
 
 from ...core import agent, engine
 from ...core.plugin import Check, JobContext, Plugin
+from ...core.slack import escape
 from ...core.store import Job, JobResult
 
 SKILL_FILE = Path.home() / ".agents" / "skills" / "linear-sweep" / "SKILL.md"
@@ -183,6 +184,16 @@ class LinearSweep(Plugin):
             claude_allowed_tools=agent.ACT_CLAUDE_TOOLS + EXTRA_CLAUDE_TOOLS,
             claude_settings=agent.ACT_CLAUDE_SETTINGS,
         )
+
+    def started_line(self, job: Job) -> str | None:
+        trigger = job.payload.get("trigger")
+        if trigger == "daily":
+            return "running the daily Linear sweep"
+        if trigger != "release":
+            return None  # `!linear_sweep run` was answered
+        shipped = [f"{p['repo'].split('/')[-1]} #{p['number']} to {p['branch']}" for p in job.payload.get("promotions", [])]
+        more = f" and {len(shipped) - 2} more" if len(shipped) > 2 else ""
+        return f"running a Linear sweep, {escape(', '.join(shipped[:2]))}{more} shipped"
 
     def handle(self, job: Job, ctx: JobContext) -> JobResult:
         ctx.note("sweeping…")

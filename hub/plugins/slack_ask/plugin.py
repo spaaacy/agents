@@ -57,6 +57,7 @@ from typing import Any
 
 from hub.core import agent
 from hub.core.plugin import Check, JobContext, Plugin
+from hub.core.slack import slack_link
 from hub.core.store import Job, JobResult
 from hub.core.voice import turn_reminder, voice_rules
 
@@ -697,6 +698,13 @@ class SlackAsk(Plugin):
             # The saved session is gone (cleared or expired): start the thread over.
             result = ctx.run_agent(self.task(prompt(False), engine_name, None, shown(False)))
         return result
+
+    def started_line(self, job: Job) -> str | None:
+        payload = job.payload
+        if not payload.get("auto") or self.slack is None:
+            return None  # he asked, and the answer lands where he asked
+        where = self.slack.permalink(payload["channel"], payload["ts"], as_user=bool(payload.get("as_user")))
+        return f"reading new replies in {slack_link(where, 'a thread I answered in')}"
 
     def handle(self, job: Job, ctx: JobContext) -> JobResult:
         mention = Mention(**{k: job.payload[k] for k in ("channel", "ts", "thread_ts", "text", "as_user") if k in job.payload})

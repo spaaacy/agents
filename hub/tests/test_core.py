@@ -116,6 +116,87 @@ class Scheduler_(unittest.TestCase):
         self.assertIn("unknown command", hub.command(["frobnicate"]))
 
 
+    def test_a_started_job_dms_one_line_and_slack_trouble_never_stops_it(self):
+        hub = self.make_hub()
+        hub.slack = mock.Mock()
+        job = hub.plugins["echo"].enqueue("say <hi> & go", {"text": "hi"})
+        self.wait_for(hub, job.id, "done")
+        hub.slack.dm_owner.assert_called_once_with("started: say &lt;hi&gt; &amp; go")
+        hub.slack.dm_owner.reset_mock(side_effect=True)
+        hub.store.retry(job.id)  # his own retry was answered already
+        hub.wake()
+        tapped = hub.plugins["echo"].enqueue("a button he tapped", {"action": "nothing", "args": {}})
+        self.wait_for(hub, tapped.id, "failed")
+        with mock.patch.object(hub.plugins["echo"], "started_line", return_value=None):
+            quiet = hub.plugins["echo"].enqueue("a quiet one", {"text": "shh"})
+            self.wait_for(hub, quiet.id, "done")
+        hub.slack.dm_owner.assert_not_called()
+        hub.slack.dm_owner.side_effect = RuntimeError("Slack is down")
+        job = hub.plugins["echo"].enqueue("anyway", {"text": "still ran"})
+        self.assertEqual(self.wait_for(hub, job.id, "done").summary, "echo still ran")
+        hub.slack.dm_owner.assert_called_once()
+
+
+class StartedLines(unittest.TestCase):
+    """What each plugin says as a job of its own starts, and which jobs say nothing."""
+
+    def line(self, plugin, title, payload):
+        job = mock.Mock(title=title, payload=payload)
+        return plugin.started_line(job)
+
+    def plugin(self, cls):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        hub = Hub({"owner": {"slack_user_id": "U1"}, "plugins": {}}, state_dir=Path(tmp.name), with_slack=False)
+        hub.slack = mock.Mock()
+        hub.slack.permalink.return_value = "https://slack/p1"
+        return cls(hub, {})
+
+    def test_pr_review(self):
+        from hub.plugins.pr_review.plugin import PrReview
+
+        plugin = self.plugin(PrReview)
+        payload = {"url": "https://github.com/envoy-ai/envoyai-web/pull/7", "direct": False}
+        self.assertEqual(self.line(plugin, "envoy-ai/envoyai-web#7", payload),
+                         "reviewing <https://github.com/envoy-ai/envoyai-web/pull/7|envoyai-web#7>")
+        self.assertIsNone(self.line(plugin, "envoy-ai/envoyai-web#7", {**payload, "direct": True}))
+
+    def test_linear_sweep(self):
+        from hub.plugins.linear_sweep.plugin import LinearSweep
+
+        plugin = self.plugin(LinearSweep)
+        self.assertEqual(self.line(plugin, "daily sweep", {"trigger": "daily"}), "running the daily Linear sweep")
+        promos = [{"repo": f"envoy-ai/r{n}", "number": n, "branch": "production"} for n in (1, 2, 3)]
+        self.assertEqual(self.line(plugin, "x", {"trigger": "release", "promotions": promos[:1]}),
+                         "running a Linear sweep, r1 #1 to production shipped")
+        self.assertEqual(self.line(plugin, "x", {"trigger": "release", "promotions": promos}),
+                         "running a Linear sweep, r1 #1 to production, r2 #2 to production and 1 more shipped")
+        self.assertIsNone(self.line(plugin, "sweep by hand", {"trigger": "manual"}))
+
+    def test_background(self):
+        from hub.plugins.background.plugin import Background
+
+        plugin = self.plugin(Background)
+        self.assertEqual(self.line(plugin, "check it", {"source": "claude-code in ~/x"}),
+                         "started a background task: check it _(from claude-code in ~/x)_")
+        self.assertIsNone(self.line(plugin, "check it", {"source": ""}))
+        self.assertIsNone(self.line(plugin, "change it", {"source": "codex", "changes": True}))
+
+    def test_on_call_and_slack_ask(self):
+        from hub.plugins.on_call.plugin import OnCall
+        from hub.plugins.slack_ask.plugin import SlackAsk
+
+        on_call = self.plugin(OnCall)
+        self.assertIsNone(self.line(on_call, "[P2] a page", {"pages": [{}]}), "its headline opens the thread")
+        self.assertEqual(self.line(on_call, "update the on-call memory (1 new entry)", {"memory": True}),
+                         "started: update the on-call memory (1 new entry)")
+        ask = self.plugin(SlackAsk)
+        payload = {"channel": "C1", "ts": "1.1", "thread_ts": "1.0", "text": "", "as_user": False}
+        self.assertIsNone(self.line(ask, "a question", payload))
+        self.assertEqual(self.line(ask, "follow-up", {**payload, "auto": True}),
+                         "reading new replies in <https://slack/p1|a thread I answered in>")
+
+
 class Agent_(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

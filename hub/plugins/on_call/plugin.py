@@ -679,6 +679,10 @@ class OnCall(Plugin):
         return JobResult(status="done", summary=f"on-call memory updated from {len(batch)} new entries",
                          engine=result.engine, session=result.session, tokens=result.tokens, cost=result.cost_usd)
 
+    def started_line(self, job: Job) -> str | None:
+        # A page investigation opens its own thread in the DM with the alert (investigate).
+        return super().started_line(job) if job.payload.get("memory") else None
+
     def handle(self, job: Job, ctx: JobContext) -> JobResult:
         if job.payload.get("memory"):
             return self.update_memory(ctx)

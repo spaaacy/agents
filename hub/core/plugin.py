@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from . import agent
+from .slack import escape
 from .store import Job, JobResult
 
 if TYPE_CHECKING:
@@ -80,6 +81,11 @@ class Plugin:
 
     def handle(self, job: Job, ctx: JobContext) -> JobResult:
         raise NotImplementedError
+
+    def started_line(self, job: Job) -> str | None:
+        """The one line DMed to the owner when this job starts (scheduler.py), in Slack's markup. None sends
+        nothing: the owner asked for the job and was answered already, or the job posts its own first message."""
+        return f"started: {escape(job.title)}"
 
     def status(self) -> dict[str, Any]:
         """Live facts for the dashboard and `agents status` (connected, last poll, errors...)."""
