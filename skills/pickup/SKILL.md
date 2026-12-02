@@ -7,7 +7,7 @@ Target: `$ARGUMENTS`. An issue key (`ENG-2130`), a project key (`P-ENG-69`), a p
 
 Two steps, always in order, each ending with a stop:
 
-1. **Context** (the default): read everything, lay out how it would work, change nothing — no branch, no worktree, no edits, no Linear writes, no PR.
+1. **Context** (the default): read everything, lay out how it would work (for an Investigation ticket, an options page instead), change nothing — no branch, no worktree, no edits, no Linear writes, no PR.
 2. **Work**: runs only when the user says so after step 1 ("go", "start", or this skill again with keys). If step 1 has not run in this conversation, run it first and stop there.
 
 Flow: this is the first skill in the PR lifecycle. It ends with a draft PR (a frontend one with its screenshots, through `/screenshots`); the author then runs `/review <pr>` on it, `/fix <pr>` keeps it level with `development` and its required checks green while reviewers read it, and fixes any red in its `Eval gate` the PR itself caused, their comments are worked with `/address-review <pr>` and checked with `/verify-fixes <pr>`, the user merges, and `/linear-sweep` moves the ticket once it ships. The worktree this skill creates is the one every later skill reuses, and `/cleanup` removes it once the PR has shipped.
@@ -44,6 +44,17 @@ If the tool keeps a memory index for the repo, read it and open every entry nami
 ## Production evidence
 
 Only when the ticket describes a symptom rather than a feature: `monitoring/incidents/`, the monitor JSON the ticket names, Datadog logs and metrics for the window it names, and the database through the `pg-readonly` MCP for the rows it names. Never run `az` (it needs explicit approval in the conversation, read-only included, and step 1 does not ask for approvals).
+
+## An Investigation ticket ends in an options page
+
+A ticket labelled `Investigation`, or one whose stated output is a proposal rather than a build, asks which way to go. One recommended build with a go question skips the choice Aakif wants to make, so step 1 ends differently for it and the next section does not apply:
+
+- **Go deep and measure.** Production evidence is not optional here, whatever the ticket describes: the database, logs and metrics for how things stand today, and any surprising number run again before it is believed. Say what could not be measured and why.
+- **Publish one options page** (Claude Code: the Artifact tool; otherwise a self-contained HTML file, its full path given). It shows what happens today, the evidence, then each approach: what it looks like for the people who use it, its pros and cons, and what it takes, including any new stored data. It ends with a what-fixes-what grid across the asks, a one-line suggested order and what was not checked. Short on text and jargon, visuals first (charts, drawn screens, diagrams). Build-out size is not a reason to leave an approach out.
+- **The chat report** is the page's link, the three or four findings that matter, the suggested order and what was not checked.
+- **No go question and no schema question.** Both wait until he picks an approach; the pick is what step 2 starts from (the project and its build tickets, or the build itself).
+
+Everything else in step 1 holds: no branch, no worktree, no edits to the repos, no Linear writes.
 
 ## Lay out how it would work, then stop
 
