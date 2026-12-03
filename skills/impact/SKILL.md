@@ -55,7 +55,7 @@ Pick the screens from the diff and the ticket: every page, panel, dialog, settin
 
 Capture each one the way the Capture section of `~/.agents/skills/screenshots/SKILL.md` says (web, chat-ui and extension; throwaway checkouts of the PR's head and base, never a mockup), saving the PNGs to the scratchpad. When the ticket already has a `Screenshots: <repo>#<pr> at <sha>` comment from that skill for the PR's current head, its images can be used instead of capturing again (download each with `curl -L` and embed it). Two kinds that skill does not cover:
 
-- Extension screens with no web counterpart: use the screenshots in the PR body or comments (download each with `curl -L -H "Authorization: token $(gh auth token)" <url>`, since the page cannot load GitHub's images), else list it under "Not shown".
+- Extension changes nothing on a page can show (a desktop notification banner, the toolbar icon or its badge): use the screenshots in the PR body or comments (download each with `curl -L -H "Authorization: token $(gh auth token)" <url>`, since the page cannot load GitHub's images), else list it under "Not shown". The sidebar and popup are captured like any other screen, through that skill's extension steps.
 - Emails and messages the backend sends (an award email, a carrier-facing text): render them with the PR's own code and example data (the function the code calls, fed the way its tests feed it, run in a throwaway backend checkout with `poetry run python`), then screenshot the HTML with Playwright (`page.setContent(html)`). A plain-text message is quoted on the page as text, exactly.
 
 Label every screenshot with where it is ("Load Details › Offers, a held offer") and mark it "example data".
