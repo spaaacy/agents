@@ -7,11 +7,11 @@ Scope: my tickets (assignee "me") in the Engineering team whose state is In Revi
 
 Flow: run this after a release lands (or any time the question is "where is my ticket really?"). It only moves ticket states; it never touches code, PRs or worktrees. `/cleanup` is the next skill, removing the worktrees whose PRs this sweep just found in production.
 
-Truth comes from git, not from Linear's PR links. Repos: `envoyai-backend`, `envoyai-web`, `envoyai-chrome-plugin` (flow is development → staging → production, production branch `origin/production`), and `envoyai-chat-ui`, which is a package, not a deployed app: its `production` branch is dead (stuck at v1.0.1 since June) and must never be used. Local clones live under `~/dev/<repo>`. `git fetch origin development staging production` in the three apps and `git fetch origin --tags` in chat-ui before deciding anything.
+Truth comes from git, not from Linear's PR links. Repos: `envoyai-backend`, `envoyai-web`, `envoyai-chrome-plugin`, `envoyai-reverse-proxy` (flow is development → staging → production, production branch `origin/production`; the reverse proxy is promoted rarely, so a PR there can sit in development for weeks), and `envoyai-chat-ui`, which is a package, not a deployed app: its `production` branch is dead (stuck at v1.0.1 since June) and must never be used. Local clones live under `~/dev/<repo>`. `git fetch origin development staging production` in the four apps and `git fetch origin --tags` in chat-ui before deciding anything.
 
 **How a chat-ui PR ships.** release-please tags a release (`v1.17.0`) off `development` and publishes it to GitHub Packages; web and the extension install `@envoy-ai/chat-ui@latest` at build time (`npm install ... @latest` in their deploy workflows), so a release reaches an app on that app's next deploy after the publish. Classify a chat-ui PR by:
 - merge commit not in any release tag (`git -C ~/dev/envoyai-chat-ui tag --contains <oid> --list 'v*'` is empty) → **Merged**.
-- in a release tag: take the earliest such tag's publish time (`npm view @envoy-ai/chat-ui time --json`, key = version without the `v`), then compare it to the consuming app's last promotion PR merge (`gh pr list -R envoy-ai/<app> --state merged --base production` / `--base staging`, `mergedAt`). The consuming apps are the ones the ticket's other PRs touch (web, extension, or both); with no other PR, use web. Released before that app's last production promotion → **Done**; before its last staging promotion only → **Staging**; after both → **Merged**.
+- in a release tag: take the earliest such tag's publish time (`npm view @envoy-ai/chat-ui time --json --registry=https://npm.pkg.github.com`, key = version without the `v`; without the registry flag npm asks npmjs.org and answers 404), then compare it to the consuming app's last promotion PR merge (`gh pr list -R envoy-ai/<app> --state merged --base production` / `--base staging`, `mergedAt`). The consuming apps are the ones the ticket's other PRs touch (web, extension, or both); with no other PR, use web. Released before that app's last production promotion → **Done**; before its last staging promotion only → **Staging**; after both → **Merged**.
 - the evidence column names the tag, its publish date and the promotion it rode.
 
 ## Phase 1: read (always)
@@ -21,7 +21,7 @@ For each ticket:
 2. Classify:
    - any PR still OPEN → stays where it is (say "PR #n open").
    - no PR found at all → skip with "no PR found", never guess.
-   - chat-ui PRs follow the release rule above; everything below is for the three apps.
+   - chat-ui PRs follow the release rule above; everything below is for the four apps.
    - every merged PR's `mergeCommit.oid` is an ancestor of `origin/production` (`git -C ~/dev/<repo> merge-base --is-ancestor <oid> origin/production`) → **Done**.
    - all in `origin/staging` but not all in production → **Staging**.
    - all in `origin/development` but not all in staging → **Merged**.
