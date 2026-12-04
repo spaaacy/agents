@@ -17,7 +17,7 @@ One script, three entry points:
 - PostToolUse on the question tool (`--record`; Claude Code's AskUserQuestion, Codex's request_user_input):
   a question headed "Schema" that he answered with an option whose label starts with "Approve" records the
   changes its diagram lists (the option's preview, else the question text), for the branch the diagram
-  names (format: ~/.agents/skills/db-diff/diagram.md). An answer it cannot read is kept in
+  names (format: ~/.agents/hooks/schema-diagram.md). An answer it cannot read is kept in
   unread-answers.jsonl beside the approvals.
 - UserPromptSubmit (`--prompt`): him typing "approve schema" approves the newest pending request. Agents
   never ask for it (they use the question tool); it is his own shortcut.
@@ -355,7 +355,7 @@ def refuse(repo: str, branch: str, missing: list[str], cwd: str | None) -> int:
         "concrete before and after; if nothing, say so and recommend not adding it), then why it has to be "
         "stored (what writes it, what reads it, why it cannot be worked out from data already stored or kept "
         "in an existing settings group or row). Options: one labelled \"Approve\" and one that does not add them. "
-        f"The diagram from ~/.agents/skills/db-diff/diagram.md (first line `branch: {branch}`) goes in the "
+        f"The diagram from ~/.agents/hooks/schema-diagram.md (first line `branch: {branch}`) goes in the "
         "Approve option's preview (AskUserQuestion) or at the end of the question text (request_user_input, "
         "whose options have no preview): the hook records exactly what that diagram lists. Retry once he has "
         "approved. If these came from development rather than this branch, run `git fetch origin development` "
@@ -582,7 +582,7 @@ def record_question(event: dict) -> int:
                     break
         if not branch or not changes:
             notes.append("No readable diagram (a `branch:` line and the tables per "
-                         "~/.agents/skills/db-diff/diagram.md) in the Approve option's preview or the question, "
+                         "~/.agents/hooks/schema-diagram.md) in the Approve option's preview or the question, "
                          "so nothing was recorded.")
             continue
         record(repo, branch, changes, str(event.get("tool_name") or "question"), event.get("session_id"))
@@ -619,28 +619,8 @@ def record_prompt(event: dict) -> int:
                    f"{'; '.join(pending['changes'])}.")
 
 
-def list_checkout(path: str, committed: bool) -> int:
-    """`--list <dir> [--committed]`: what /db-diff reads, as JSON, through the same reader the guard uses."""
-    found = checkout_of(os.path.expanduser(path))
-    if not found:
-        print(json.dumps({"error": f"{path} is not an envoyai-backend checkout on a branch"}))
-        return 1
-    top, repo, branch = found
-    changes = branch_changes(top, whole_worktree=not committed)
-    base = comparison_base(top, whole_worktree=not committed)
-    print(json.dumps({
-        "dir": top, "repo": repo, "branch": branch, "base": base,
-        "changes": sorted(changes or []), "approved": sorted(approved(repo, branch)),
-        "missing": unapproved(changes or set(), repo, branch),
-        "approvals_file": str(approval_file(repo, branch)),
-    }, indent=2))
-    return 0
-
-
 def main() -> int:
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
-    if mode == "--list" and len(sys.argv) > 2:
-        return list_checkout(sys.argv[2], "--committed" in sys.argv[3:])
     if mode == "--parse":  # a migration file's text on stdin -> its changes
         print(json.dumps(sorted(migration_changes(sys.stdin.read()))))
         return 0

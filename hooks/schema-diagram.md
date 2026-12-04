@@ -1,6 +1,6 @@
 # The schema diagram
 
-One format, used in three places: `/db-diff`'s report, the preview of the "Approve" option in every schema approval question, and the changes `~/.agents/hooks/schema-guard.py` records when Aakif picks that option. The hook reads this diagram, not the question's wording, so what he approves is exactly the diagram he looked at.
+One format, used in two places: the preview of the "Approve" option in every schema approval question, and the changes `~/.agents/hooks/schema-guard.py` records when Aakif picks that option. The hook reads this diagram, not the question's wording, so what he approves is exactly the diagram he looked at.
 
 ```
 branch: aakif/eng-1234-held-offers

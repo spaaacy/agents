@@ -22,7 +22,7 @@ def downgrade():
     op.drop_column("offer", "held_at")
 '''
 
-DIAGRAM = (ROOT / "skills/db-diff/diagram.md").read_text().split("```")[1]
+DIAGRAM = (ROOT / "hooks/schema-diagram.md").read_text().split("```")[1]
 
 
 class ReadingMigrations(unittest.TestCase):
