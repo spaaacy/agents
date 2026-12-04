@@ -27,6 +27,15 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.agents/hooks/prompt-guard.py --prompt",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "PreToolUse": [
@@ -51,11 +60,31 @@
         ]
       },
       {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.agents/hooks/prompt-guard.py",
+            "timeout": 20
+          }
+        ]
+      },
+      {
         "matcher": "Write|Edit|MultiEdit",
         "hooks": [
           {
             "type": "command",
             "command": "~/.agents/hooks/schema-guard.py",
+            "timeout": 20
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.agents/hooks/prompt-guard.py",
             "timeout": 20
           }
         ]
@@ -68,6 +97,16 @@
           {
             "type": "command",
             "command": "~/.agents/hooks/schema-guard.py --record",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.agents/hooks/prompt-guard.py --record",
             "timeout": 10
           }
         ]
