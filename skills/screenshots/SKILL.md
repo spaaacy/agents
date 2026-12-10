@@ -1,17 +1,17 @@
 ---
 name: screenshots
-description: Capture real screenshots of what a frontend pull request (envoyai-web, envoyai-chrome-plugin, envoyai-chat-ui) changes on screen, rendered by the PR's own code with example data, before and after; post them on the PR's Linear ticket, point the PR body's Screenshots section at them, and copy them to ~/Downloads for Aakif to drop into the PR description himself. Runs on its own at the end of /pickup and of an /address-review round that changed the UI. Use when the user asks for screenshots on a PR, or to add or refresh them.
+description: Capture real screenshots of what a frontend pull request (envoyai-web, envoyai-chrome-plugin, envoyai-chat-ui) changes on screen, or of the emails a backend pull request changes, rendered by the PR's own code with example data, before and after; post them on the PR's Linear ticket, point the PR body's Screenshots section at them, and copy them to ~/Downloads for Aakif to drop into the PR description himself. Runs on its own at the end of /pickup and of an /address-review round that changed the UI or an email. Use when the user asks for screenshots on a PR, or to add or refresh them.
 ---
 
-Target: $ARGUMENTS. A PR number or URL is that PR; a Linear key (`ENG-1234`) or URL means every open frontend PR for that ticket. A bare number is looked up in `envoyai-web`, then `envoyai-chrome-plugin`, then `envoyai-chat-ui` (ask if two match). Nothing means the PR this conversation is about (`Shared skill arguments` in `~/.agents/AGENTS.md`). A backend PR has no screens here: say so and stop.
+Target: $ARGUMENTS. A PR number or URL is that PR; a Linear key (`ENG-1234`) or URL means every open frontend PR for that ticket, and every open backend PR for it that changes an email. A bare number is looked up in `envoyai-web`, then `envoyai-chrome-plugin`, then `envoyai-chat-ui`, then `envoyai-backend` (ask if two match). Nothing means the PR this conversation is about (`Shared skill arguments` in `~/.agents/AGENTS.md`). A backend PR is shot only for the emails it changes (Backend emails, below; Aakif's call, 2026-12-10); one that changes no email has no screens here: say so and stop, with no comment and no Screenshots section.
 
-Flow: `/pickup` runs this right after it opens a frontend draft PR, and `/address-review` after a round that changed something on screen; `/impact` uses its Capture section for its page. Its only writes are one comment on the PR's Linear ticket (a comment needs no approval), the PR body's Screenshots section, and a local copy of the files in `~/Downloads/pr-screenshots/`. Screenshots are never committed or pushed anywhere, not to a checkout, the PR branch or any other branch (Aakif's call, 2026-11-17). The team wants every PR description to carry that PR's own images, not only a link to the ticket (Myles and Saumil, 2026-11-25), and GitHub cannot show Linear's images (they need a Linear login), so Aakif uploads them to the PR description by hand: this skill puts the files in Downloads and its report reminds him (his call, 2026-11-25). Anything posted is plain professional English whatever the chat voice.
+Flow: `/pickup` runs this right after it opens a frontend draft PR or a backend one that changes an email, and `/address-review` after a round that changed something on screen or in an email; `/impact` uses its Capture section for its page. Its only writes are one comment on the PR's Linear ticket (a comment needs no approval), the PR body's Screenshots section, and a local copy of the files in `~/Downloads/pr-screenshots/`. Screenshots are never committed or pushed anywhere, not to a checkout, the PR branch or any other branch (Aakif's call, 2026-11-17). The team wants every PR description to carry that PR's own images, not only a link to the ticket (Myles and Saumil, 2026-11-25), and GitHub cannot show Linear's images (they need a Linear login), so Aakif uploads them to the PR description by hand: this skill puts the files in Downloads and its report reminds him (his call, 2026-11-25). Anything posted is plain professional English whatever the chat voice.
 
 ## Which screens
 
-Read the PR's diff and its ticket. Every page, panel, dialog, setting, card or state the change adds or alters gets a screenshot, each in the state that shows the change (the new toggle on, the empty state, the error, the state after a click), scoped to the part that changed (the panel or dialog, not the whole window) unless the layout itself is the change. "After" always; "before" too, captured at the PR's base, when the screen existed.
+Read the PR's diff and its ticket. Every page, panel, dialog, setting, card, email or state the change adds or alters gets a screenshot, each in the state that shows the change (the new toggle on, the empty state, the error, the state after a click), scoped to the part that changed (the panel or dialog, not the whole window) unless the layout itself is the change. "After" always; "before" too, captured at the PR's base, when the screen existed.
 
-A PR that changes nothing anyone sees (a refactor, tests, types, an API client) posts no comment; its Screenshots section says "No visible change." and the report says why.
+A frontend PR that changes nothing anyone sees (a refactor, tests, types, an API client) posts no comment; its Screenshots section says "No visible change." and the report says why.
 
 ## Capture
 
@@ -30,6 +30,13 @@ Every screenshot is the real screen, rendered by the PR's own code. Never draw a
   4. Run it: `SHOTS_OUT=<folder> npx playwright test e2e/zz-shots-capture.spec.ts --reporter=line` from that checkout (one run at a time: the port is fixed). It prints every API call it did not answer; a screen showing "not mocked", "Nothing to see here" or an empty panel that should have data names the call to add. Look at every PNG and fix the spec until each shows the intended state.
   5. For "before", repeat steps 1 to 4 in a throwaway checkout of the PR's base sha (its own build).
   Not capturable, so listed as not shown: the desktop notification banners (the operating system draws them) and the toolbar icon and its badge (not part of any page). For a badge change, read the badge from the service worker in the spec (`chrome.action.getBadgeText({})`) and quote it in the Not shown line.
+
+- Backend emails (`envoyai-backend`): any email the PR's diff changes the look or the words of (a notification or escalation email, the callback email, an award or handoff email, any layout in `envoy/notifications/email_template.py` or another renderer), one shot per state that shows the change (with and without the optional facts it shows, the empty case).
+  1. Head: the PR's own worktree when it sits on the head sha with nothing uncommitted, else a throwaway checkout. Base: `git -C ~/dev/envoyai-backend worktree add --detach ~/dev/.claude/worktrees/shots-backend-<pr>-base <base sha>`, then copy `secrets/*.json` from the main checkout into it and link `ejson-keys` to the main checkout's by its absolute path.
+  2. Write one render script in the scratchpad, never in a checkout: import the function the code calls, feed it example data the way its tests do (import the test module's own helpers when it has them: the same script then renders base and head alike), and write one `<n>-<slug>.html` per state. Where a value the email shows is built before the renderer (a lane, a carrier line), build it the way that checkout's caller does. Use made-up names and numbers, never a real carrier, load or phone from production.
+  3. Run it from each checkout's root into its own folder: `ENVIRONMENT=test poetry run python <script> <out>/<base|head>` (the shared venv imports the checkout the process starts in; never `PYTHONPATH`).
+  4. Shoot them: `node ~/.agents/skills/screenshots/email-capture.mjs <out>/base <png dir> before`, and the same with `head` and `after`. It loads Playwright from `~/dev/envoyai-web` by path, so no file goes into any checkout, and shoots the email's own card at 680 px wide.
+  5. Look at every PNG. When the PR also changes the plain-text body, quote its changed lines in the ticket comment under that state's shots.
 
 Remove every throwaway checkout when done (`git worktree remove --force <path>`: they hold nothing but the throwaway spec).
 
@@ -53,7 +60,7 @@ After:
 Not shown: <screen> (<why>)
 ```
 
-Label every screenshot with where it is in the app. Leave out the Before line for a new screen and the Not shown line when everything was captured.
+Label every screenshot with where it is in the app; a backend PR's comment names its repo the same way (`Screenshots: envoyai-backend#3390 at …`) and labels each shot with the email and the state ("Callback email, a call that named no load"). Leave out the Before line for a new screen and the Not shown line when everything was captured.
 
 ## Point the PR body at it
 
