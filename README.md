@@ -33,6 +33,8 @@ The skills under `skills/` are one lifecycle, and each one names its neighbours 
   the user merges
 /linear-sweep           tickets to the state their code actually reached
 /cleanup                worktrees, local databases, migration drift; ends with the local stack up and migrated
+/investigate <ticket>   what happened on a ticket and why, from its screenshots, records, logs and code;
+                        read-only and in plain words, no build talk (building is /pickup)
 /on-call [monitor]      what is firing and why, from monitors, logs and deploys (read-only); then asks about
                         /tune-monitor for false alarms, tickets for real faults, and the incident report
 ```
