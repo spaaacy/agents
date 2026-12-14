@@ -26,7 +26,12 @@ TOOLS = [
     {
         "name": "slack_me",
         "description": "Send Aakif a Slack DM right now from his bot (Aakif's Dot). Use it when he asks to be "
-                       "told something on Slack or pinged when you finish, never on your own initiative.",
+                       "told something on Slack or pinged when you finish, never on your own initiative. "
+                       "The message starts a thread that belongs to this session, and the answer names it. To get "
+                       "his reply in that thread (when you asked him something, or he is away and talking to you "
+                       "over Slack), run `agents await-reply <thread>` with Bash in the background: it ends with "
+                       "what he wrote, which wakes you; then run it again for the next one. While it runs, his Slack "
+                       "bot leaves that thread to you; once it stops, the bot answers there in your place.",
         "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "description": "the message, Slack markdown"}},
                         "required": ["text"]},
     },
@@ -113,7 +118,11 @@ class Server:
 
     def call(self, name: str, args: dict[str, Any]) -> str:
         if name == "slack_me":
-            return hub_command(["notify", str(args.get("text", "")).strip()])
+            words = ["notify"]
+            session = os.environ.get("CLAUDE_CODE_SESSION_ID")
+            if session:  # Claude Code hands its MCP servers the session id; the hub keeps it with the thread
+                words += ["--session", session, "--cwd", os.getcwd(), "--from", self.source()]
+            return hub_command(words + [str(args.get("text", "")).strip()])
         if name == "remind_me":
             return hub_command(["remind", "--when", str(args.get("when", "")), str(args.get("text", "")),
                                 "--from", self.source()])

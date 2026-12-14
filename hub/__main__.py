@@ -11,6 +11,8 @@
   agents jobs [plugin] | job <id> | retry <id> | cancel <id> | pause <plugin> | resume <plugin>
   agents open                  the dashboard in the browser
   agents watch [--once]        live view of jobs in this terminal
+  agents await-reply <thread> [--after TS] [--timeout SECONDS]   wait for Aakif's reply under a session's
+                               slack_me message and print it (a session runs it in the background to be woken)
   agents <plugin> <cmd> ...    a plugin's one-shot command (e.g. agents slack_ask ask "...")
 
 Commands that change a running hub (retry, cancel, pause, resume) go to it
@@ -70,6 +72,59 @@ def send_command(cfg: dict, words: list[str]) -> str | None:
         return None
 
 
+AWAIT_POLL_SECONDS = 5
+AWAIT_DEFAULT_TIMEOUT = 3600
+
+
+def await_reply(cfg: dict, args: list[str], *, sleep=time.sleep, clock=time.time) -> int:
+    """`agents await-reply`: ask the hub for his replies in a session's thread every few seconds until one comes,
+    print it and exit 0. Asking is what keeps the thread marked as awaited (hub.core.session_threads), so while this
+    runs his Slack bot leaves the thread to the session. Exits 3 at the timeout, 1 when the thread isn't a session's."""
+    usage = "usage: agents await-reply <thread> [--after <ts>] [--timeout <seconds>]"
+    if not args or args[0].startswith("-"):
+        print(usage)
+        return 2
+    thread, rest, after, timeout = args[0], args[1:], None, float(AWAIT_DEFAULT_TIMEOUT)
+    while rest:
+        if rest[0] == "--after" and len(rest) >= 2:
+            after, rest = rest[1], rest[2:]
+        elif rest[0] == "--timeout" and len(rest) >= 2:
+            try:
+                timeout = float(rest[1])
+            except ValueError:
+                print(usage)
+                return 2
+            rest = rest[2:]
+        else:
+            print(usage)
+            return 2
+    deadline, reached = clock() + timeout, False
+    while clock() < deadline:
+        reply = send_command(cfg, ["replies", thread] + (["--after", after] if after else []))
+        if reply is not None:
+            reached = True
+            try:
+                data = json.loads(reply)
+            except ValueError:
+                print(reply)
+                return 1
+            if data.get("error"):
+                print(data["error"])
+                return 1
+            held = data.get("replies") or []
+            if held:
+                print("Aakif replied in Slack:")
+                for item in held:
+                    print(item.get("text", ""))
+                last = held[-1]["ts"]
+                print(f"\n(to wait for his next reply: agents await-reply {thread} --after {last})")
+                return 0
+        sleep(AWAIT_POLL_SECONDS)
+    print(f"no reply in thread {thread} after {int(timeout // 60)} min"
+          + ("" if reached else "; the hub wasn't reachable the whole time (agents status)"))
+    return 3
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] in ("-h", "--help", "help"):
@@ -99,6 +154,8 @@ def main(argv: list[str] | None = None) -> int:
         from .core.watch import main as watch_main
 
         return watch_main(rest)
+    if cmd == "await-reply":
+        return await_reply(cfg, rest)
     if cmd in ("status", "jobs", "job", "retry", "cancel", "pause", "resume"):
         reply = send_command(cfg, [cmd, *rest])
         if reply is None:

@@ -27,13 +27,14 @@ The dashboard posts the same words to /api/command.
 """
 from __future__ import annotations
 
+import json
 import logging
 import shlex
 import time
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
-from . import agent, engine
+from . import agent, engine, session_threads
 
 if TYPE_CHECKING:
     from .hub import Hub
@@ -67,6 +68,36 @@ def job_line(job: Any) -> str:
     if job.error and job.status != "done":
         bits.append(f"({job.error[:120]})")
     return " · ".join(bits)
+
+
+NOTIFY_FLAGS = ("--session", "--cwd", "--from")
+SESSION_FOOTER = "_Reply in this thread to answer the session that sent this._"
+
+
+def notify(hub: Hub, args: list[str]) -> str:
+    """slack_me: post in the bot's DM. With --session, the post is recorded as that session's thread
+    (hub.core.session_threads) and the answer names the thread, for `agents await-reply`."""
+    flags: dict[str, str] = {}
+    while len(args) >= 2 and args[0] in NOTIFY_FLAGS:
+        flags[args[0][2:]], args = args[1], args[2:]
+    text = " ".join(args).strip()
+    if not text:
+        return "nothing to send"
+    session = flags.get("session")
+    if hub.slack is None:
+        return "couldn't reach Slack to send that"
+    try:
+        ts = hub.slack.dm_owner(f"{text}\n\n{SESSION_FOOTER}" if session else text)
+    except Exception:  # noqa: BLE001 - said to the caller
+        log.exception("notify failed")
+        ts = None
+    if not ts:
+        return "couldn't reach Slack to send that"
+    if not session:
+        return "sent"
+    session_threads.register(hub.store, ts, session=session, cwd=flags.get("cwd"), source=flags.get("from"))
+    return (f"sent; thread {ts}. To hear his reply, run `agents await-reply {ts}` in the background: "
+            "it ends with what he wrote, which wakes this session.")
 
 
 def run_command(hub: Hub, words: list[str]) -> str:
@@ -155,9 +186,18 @@ def run_command(hub: Hub, words: list[str]) -> str:
         hub.wake()
         return f"{name} resumed"
     if cmd == "notify" and args:
-        if hub.slack is None or not hub.slack.dm_owner(" ".join(args)):
-            return "couldn't reach Slack to send that"
-        return "sent"
+        return notify(hub, args)
+    if cmd == "replies" and args:
+        # Asked every few seconds by `agents await-reply`: marks the thread as awaited, so slack_ask leaves his
+        # replies there to the waiting session, and hands back the ones held so far (JSON).
+        thread, after = args[0], None
+        if "--after" in args[1:]:
+            i = args.index("--after")
+            after = args[i + 1] if i + 1 < len(args) else None
+        if session_threads.owner(store, thread) is None:
+            return json.dumps({"error": f"no session started thread {thread}"})
+        session_threads.mark_awaited(store, thread)
+        return json.dumps({"replies": session_threads.replies(store, thread, after)})
     for plugin in hub.plugins.values():
         handler = plugin.aliases().get(cmd)
         if handler:

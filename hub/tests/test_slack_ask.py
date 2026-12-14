@@ -1,11 +1,12 @@
 import json
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from hub.core import agent
+from hub.core import agent, session_threads
 from hub.core.actions import Actions
 from hub.core.plugin import Plugin
 from hub.core.store import JobResult, Store
@@ -638,3 +639,51 @@ class AgentSessions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SessionThreads(unittest.TestCase):
+    """His reply under a session's slack_me message: held for that session while it waits, answered here when not."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.plugin, self.hub = make_plugin(self.tmp.name)
+        session_threads.register(self.hub.store, "500.0", session="abc-123", cwd="/repo", source="claude-vscode in ~/repo")
+
+    def reply(self, ts="510.0", text="yes, open the PR", thread="500.0"):
+        self.plugin.on_event(event(channel=BOT_DM, ts=ts, thread_ts=thread, text=text))
+
+    def test_a_reply_the_session_waits_for_is_held_for_it_and_not_answered_here(self):
+        session_threads.mark_awaited(self.hub.store, "500.0")
+        self.reply()
+        self.reply()  # Slack redelivers
+        self.assertEqual(self.hub.store.jobs(plugin="slack_ask"), [])
+        self.assertEqual(session_threads.replies(self.hub.store, "500.0"), [{"ts": "510.0", "text": "yes, open the PR"}])
+        self.assertIn(("add", "eyes"), self.hub.slack.web.reactions)
+
+    def test_with_nobody_waiting_the_bot_answers_as_before(self):
+        self.reply()
+        jobs = self.hub.store.jobs(plugin="slack_ask")
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(session_threads.replies(self.hub.store, "500.0"), [])
+
+    def test_a_wait_that_stopped_asking_no_longer_holds_the_thread(self):
+        session_threads.mark_awaited(self.hub.store, "500.0", now=time.time() - session_threads.AWAIT_FRESH_SECONDS - 5)
+        self.reply()
+        self.assertEqual(len(self.hub.store.jobs(plugin="slack_ask")), 1)
+
+    def test_a_top_level_message_or_another_thread_is_never_held(self):
+        session_threads.mark_awaited(self.hub.store, "500.0")
+        self.plugin.on_event(event(channel=BOT_DM, ts="520.0", text="new question"))
+        self.reply(ts="530.0", thread="777.0")
+        self.assertEqual(len(self.hub.store.jobs(plugin="slack_ask")), 2)
+        self.assertEqual(session_threads.replies(self.hub.store, "500.0"), [])
+
+    def test_answering_in_its_place_the_agent_is_told_who_started_the_thread(self):
+        note = session_threads.origin_note(session_threads.owner(self.hub.store, "500.0"))
+        m = sa.Mention(BOT_DM, "510.0", "500.0", "what did you find?")
+        convo = [{"ts": "500.0", "user": BOT, "text": "prod is quiet"}, {"ts": "510.0", "user": OWNER, "text": m.text}]
+        prompt = sa.build_prompt(m, convo, BOT, lambda uid: uid, resumed=False, reminder="", origin=note)
+        self.assertTrue(prompt.startswith("The message that starts this thread was posted by claude-vscode in ~/repo"))
+        self.assertIn("cd /repo && claude --resume abc-123", prompt)
+        self.assertNotIn("posted by", sa.build_prompt(m, convo, BOT, lambda uid: uid, resumed=False, reminder=""))
