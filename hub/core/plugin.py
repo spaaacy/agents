@@ -119,7 +119,7 @@ class Plugin:
         text = result.text if not result.error else f"Couldn't finish that: {result.error}"
         resume = result.resume_command()
         if resume:
-            text += f"\n\n_to pick it up on the laptop:_ `{resume}`"
+            text += f"\n\n_to pick it up on the laptop:_ {agent.pickup(result.session, resume)}"
         link = None
         if reply.get("channel") and self.hub.slack is not None:
             posted = self.hub.slack.post_markdown(reply["channel"], text, reply.get("thread_ts"))

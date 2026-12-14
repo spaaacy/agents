@@ -56,6 +56,10 @@ class Store_(unittest.TestCase):
         self.assertIsNone(session_threads.resume_command({"session": None}))
         self.assertIsNone(session_threads.origin_note(None))
 
+    def test_origin_note_offers_the_vscode_link_with_the_command(self):
+        note = session_threads.origin_note({"session": "s1", "cwd": "/r", "source": "claude-vscode in /r"})
+        self.assertIn("[open in VS Code](http://127.0.0.1:8765/open/s1) or `cd /r && claude --resume s1`", note)
+
 
 class Commands(unittest.TestCase):
     def setUp(self):

@@ -16,6 +16,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from . import agent
+
 SCOPE = "session_threads"
 # How long after the waiting command last asked a thread still counts as awaited. The command asks every few
 # seconds, so this only has to outlast a slow poll or a hub restart.
@@ -88,5 +90,6 @@ def origin_note(info: dict[str, Any] | None) -> str | None:
             "can see: do not pretend to know what it was doing beyond the thread.")
     command = resume_command(info)
     if command:
-        note += f" If continuing in that session would help, end your answer with this, in a code span: {command}"
+        note += (" If continuing in that session would help, end your answer with this, as written: "
+                 f"{agent.pickup(info.get('session'), command)}")
     return note

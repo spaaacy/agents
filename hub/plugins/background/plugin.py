@@ -118,7 +118,7 @@ class Background(Plugin):
             text = f"{header}\n{answer}"
         resume = result.resume_command(str(cwd).replace(str(Path.home()), "~"))
         if resume:
-            text += f"\n\n_pick it up on the laptop:_ `{resume}`"
+            text += f"\n\n_pick it up on the laptop:_ {agent.pickup(result.session, resume)}"
         link = None
         if slack is not None and slack.bot_dm:
             stamps = slack.post_markdown(slack.bot_dm, text)

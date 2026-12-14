@@ -37,7 +37,7 @@ The choice is read before every job, so it applies to the next one with no resta
 
 ## Dashboard
 
-`agents open`, or http://127.0.0.1:8765 while the hub runs. One page, refreshed every few seconds:
+`agents open`, or http://127.0.0.1:8765 while the hub runs. Its `/open/<session>` address sends the browser to the VS Code extension's `vscode://anthropic.claude-code/open?session=<id>` link, which opens that Claude session in a Claude tab: Slack does not make a `vscode://` link clickable, so every hub post that offers a Claude session back (on-call reports, follow-ups, background jobs, the Linear sweep, a `slack_ask` answer in a session's thread) carries an "open in VS Code" link to it beside the resume command (`agent.pickup`). The VS Code window that catches the link has to be on the folder the session ran in. One page, refreshed every few seconds:
 
 - Header: which agent runs (with the Codex/Claude toggle), the Slack connection and the bot's current name, how many jobs are running out of the slots, how long the hub has been up, and a box for any control command.
 - One card per plugin: on or paused (click to change), its live facts (last poll, errors, whether it is on call, and so on), and this week's counts.

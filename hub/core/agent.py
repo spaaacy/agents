@@ -92,6 +92,27 @@ def split_session(stored: str) -> tuple[str, str]:
     return "claude", stored
 
 
+# The dashboard's /open page hands a Claude session to the VS Code extension's own link,
+# vscode://anthropic.claude-code/open?session=<id>, which opens it in a Claude tab. Slack does not make a
+# vscode:// link clickable, so posts point at the dashboard (a click only works on the Mac, which is
+# where a session is picked up anyway). The address is the dashboard's default host and port.
+OPEN_IN_VSCODE = "http://127.0.0.1:8765/open/{session}"
+
+
+def open_link(stored: str | None) -> str | None:
+    """A link that opens a Claude session in a VS Code Claude tab; None for Codex or no session."""
+    if not stored:
+        return None
+    name, sid = split_session(stored)
+    return OPEN_IN_VSCODE.format(session=sid) if name == "claude" else None
+
+
+def pickup(stored: str | None, command: str) -> str:
+    """How a Slack post offers a session back: an 'open in VS Code' link when there is one, then the command."""
+    link = open_link(stored)
+    return f"[open in VS Code]({link}) or `{command}`" if link else f"`{command}`"
+
+
 def resumable(stored: str | None, name: str | None = None) -> str | None:
     """The tagged session when the engine about to run can resume it, else None (start fresh)."""
     if not stored:

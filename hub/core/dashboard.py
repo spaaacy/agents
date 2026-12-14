@@ -39,6 +39,8 @@ log = logging.getLogger("hub.dashboard")
 PAGE = Path(__file__).resolve().parent / "dashboard.html"
 FAVICON = Path(__file__).resolve().parent / "favicon.png"
 JOB_PATH = re.compile(r"^/api/jobs/([A-Za-z0-9-]{1,40})(/events)?$")
+OPEN_PATH = re.compile(r"^/open/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$")
+VSCODE_OPEN = "vscode://anthropic.claude-code/open?session={session}"
 MAX_BODY = 16_384
 EVENT_TAIL = 400
 
@@ -87,6 +89,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _open_in_vscode(self, session: str) -> None:
+        """Send the browser on to the VS Code extension's link for this Claude session (agent.open_link)."""
+        target = VSCODE_OPEN.format(session=session)
+        body = f'<!doctype html><p>Opening the session in VS Code. <a href="{target}">Open it</a> if nothing happened.</p>'
+        self.send_response(HTTPStatus.FOUND)
+        self.send_header("Location", target)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body.encode())))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.wfile.write(body.encode())
+
     def _json(self, data: Any, status: int = 200) -> None:
         self._send(status, json.dumps(data, default=str).encode(), "application/json")
 
@@ -130,6 +145,9 @@ class Handler(BaseHTTPRequestHandler):
                 jobs = hub.store.jobs(plugin=(query.get("plugin") or [None])[0] or None,
                                       status=(query.get("status") or [None])[0] or None, limit=limit)
                 return self._json({"jobs": [job.to_dict() for job in jobs]})
+            opened = OPEN_PATH.match(url.path)
+            if opened:
+                return self._open_in_vscode(opened.group(1).lower())
             match = JOB_PATH.match(url.path)
             if match:
                 job = hub.store.get(match.group(1))

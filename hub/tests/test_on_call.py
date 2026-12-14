@@ -306,7 +306,12 @@ class Footer(unittest.TestCase):
     def test_claude_footer_resumes_claude_with_cost(self) -> None:
         footer = oc.report_footer(agent.AgentResult("claude", "x", session="claude:s1", cost_usd=1.5))
         self.assertIn("claude --resume s1", footer)
+        self.assertIn("[open in VS Code](http://127.0.0.1:8765/open/s1)", footer)
         self.assertIn("$1.50", footer)
+
+    def test_codex_footer_has_no_vscode_link(self) -> None:
+        footer = oc.report_footer(agent.AgentResult("codex", "x", session="codex:t1"))
+        self.assertNotIn("VS Code", footer)
 
 
 class Handle(Base):

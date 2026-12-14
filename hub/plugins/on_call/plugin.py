@@ -387,7 +387,7 @@ def report_footer(result: agent.AgentResult) -> str:
     parts = []
     resume = result.resume_command()
     if resume:
-        parts.append(f"to pick up the follow-ups on your laptop: `{resume}`")
+        parts.append(f"to pick up the follow-ups on your laptop: {agent.pickup(result.session, resume)}")
     if result.cost_usd is not None:
         parts.append(f"${result.cost_usd:.2f}")
     if result.tokens is not None:

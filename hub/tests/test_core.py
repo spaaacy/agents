@@ -211,6 +211,15 @@ class Agent_(unittest.TestCase):
         result = agent.AgentResult("codex", session="codex:xyz")
         self.assertEqual(result.resume_command(), "cd ~/dev/envoyai-backend && codex resume xyz")
 
+    def test_only_claude_sessions_get_a_vscode_link(self):
+        self.assertEqual(agent.open_link("claude:abc"), "http://127.0.0.1:8765/open/abc")
+        self.assertEqual(agent.open_link("abc"), "http://127.0.0.1:8765/open/abc")
+        self.assertIsNone(agent.open_link("codex:abc"))
+        self.assertIsNone(agent.open_link(None))
+        self.assertEqual(agent.pickup("claude:abc", "claude --resume abc"),
+                         "[open in VS Code](http://127.0.0.1:8765/open/abc) or `claude --resume abc`")
+        self.assertEqual(agent.pickup("codex:abc", "codex resume abc"), "`codex resume abc`")
+
     def test_codex_read_only_turn_parses_events_and_structured_output(self):
         seen = {}
 

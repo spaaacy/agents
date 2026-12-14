@@ -97,6 +97,21 @@ class Dashboard(unittest.TestCase):
         return self.request("/api/command", data=body, method="POST",
                             headers={"Content-Type": "application/json", **(headers or {})})
 
+    def test_open_sends_the_browser_to_the_vscode_session_link(self):
+        session = "55efc79f-51df-4862-ba0e-b66e52912d8b"
+
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args, **kwargs):
+                return None
+
+        opener = urllib.request.build_opener(NoRedirect)
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            opener.open(self.base + f"/open/{session.upper()}", timeout=5)
+        self.assertEqual(caught.exception.code, 302)
+        self.assertEqual(caught.exception.headers["Location"], f"vscode://anthropic.claude-code/open?session={session}")
+        status, _ = self.request("/open/not-a-session")
+        self.assertEqual(status, 404)
+
     def test_token_file_is_private(self):
         mode = (Path(self.tmp.name) / "dashboard.token").stat().st_mode & 0o777
         self.assertEqual(mode, 0o600)

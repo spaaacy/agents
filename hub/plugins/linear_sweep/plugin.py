@@ -207,7 +207,7 @@ class LinearSweep(Plugin):
             resume = result.resume_command()
             body = f"*Linear sweep* ({describe_trigger(job.payload)})\n\n{text}"
             if resume and (result.error or moved is None):
-                body += f"\n\n_to pick it up on the laptop:_ `{resume}`"
+                body += f"\n\n_to pick it up on the laptop:_ {agent.pickup(result.session, resume)}"
             posted = slack.post_markdown(slack.bot_dm, body)
             link = slack.permalink(slack.bot_dm, posted[0]) if posted else None
         summary_line = f"moved {moved}: {line}" if moved else (line or "nothing moved")
