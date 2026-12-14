@@ -522,6 +522,39 @@ class Proposals(unittest.TestCase):
             self.assertIn("https://slack/D0OTHER/91.0", bot_post["text"])
             self.assertEqual(bot_post["blocks"][-1]["type"], "actions")
 
+    def test_a_reply_under_the_bots_proposal_message_continues_the_answers_session(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(agent.engine, "engine", return_value="codex"):
+            user_web = FakeWeb()
+            plugin, hub = make_plugin(root, FakeSlack(user_web=user_web))
+            job = self.job(hub, channel="D0OTHER", ts="5.0", thread_ts="5.0", text="q", as_user=True)
+            plugin.handle(job, FakeCtx([agent.AgentResult("codex", text="ok\nPROPOSED: create a ticket for Y",
+                                                          session="codex:answer")]))
+            proposal_ts = hub.slack.web.posts[0]
+            self.assertEqual(proposal_ts["channel"], BOT_DM)
+            # FakeWeb numbers the bot's posts 91.0, 92.0...: the proposal message is the bot's first post.
+            self.assertEqual(plugin.get(f"session:{BOT_DM}:91.0"), "codex:answer")
+            reply = sa.Mention(BOT_DM, "95.0", "91.0", "prod is up")
+            self.assertEqual(plugin.get(plugin.session_key(reply)), "codex:answer")
+
+    def test_no_session_means_nothing_is_saved_for_the_proposal_message(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(agent.engine, "engine", return_value="codex"):
+            user_web = FakeWeb()
+            plugin, hub = make_plugin(root, FakeSlack(user_web=user_web))
+            job = self.job(hub, channel="D0OTHER", ts="5.0", thread_ts="5.0", text="q", as_user=True)
+            plugin.handle(job, FakeCtx([agent.AgentResult("codex", text="ok\nPROPOSED: create a ticket for Y")]))
+            self.assertIsNone(plugin.get(f"session:{BOT_DM}:91.0"))
+
+    def test_the_thread_the_action_replied_in_continues_from_its_session(self):
+        with tempfile.TemporaryDirectory() as root:
+            plugin, hub = make_plugin(root)
+            done = JobResult(status="done", session="codex:action")
+            job = mock.Mock(payload={"reply": {"channel": BOT_DM, "thread_ts": "91.0"}})
+            with mock.patch.object(Plugin, "run_agent_action", return_value=done):
+                plugin.act("agent", {"instruction": "x", "session": "codex:answer",
+                                     "session_key": "session:D0OTHER:5.0"}, job, mock.Mock())
+            self.assertEqual(plugin.get("session:D0OTHER:5.0"), "codex:action")
+            self.assertEqual(plugin.get(f"session:{BOT_DM}:91.0"), "codex:action")
+
     def test_the_thread_continues_from_the_actions_session(self):
         with tempfile.TemporaryDirectory() as root:
             plugin, hub = make_plugin(root)
@@ -529,7 +562,7 @@ class Proposals(unittest.TestCase):
             done = JobResult(status="done", session="codex:action")
             with mock.patch.object(Plugin, "run_agent_action", return_value=done) as run:
                 plugin.act("agent", {"instruction": "x", "session": "codex:answer", "session_key": "session:C1:100.0"},
-                           mock.Mock(), mock.Mock())
+                           mock.Mock(payload={}), mock.Mock())
             run.assert_called_once()
             self.assertEqual(plugin.get("session:C1:100.0"), "codex:action")
 

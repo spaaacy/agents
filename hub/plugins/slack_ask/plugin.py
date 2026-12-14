@@ -616,21 +616,33 @@ class SlackAsk(Plugin):
             for action in proposals
         ]
 
-    def offer_elsewhere(self, mention: Mention, answer_ts: str | None, buttons: list[dict[str, Any]]) -> None:
-        """Buttons for an answer posted as the owner: a message from the bot in its DM, linking the answer."""
+    def offer_elsewhere(self, mention: Mention, answer_ts: str | None, buttons: list[dict[str, Any]],
+                        session: str | None = None) -> None:
+        """Buttons for an answer posted as the owner: a message from the bot in its DM, linking the answer.
+
+        That message starts a thread of its own, so it is handed the answer's session: a reply under it
+        continues the conversation the proposal came from instead of starting with nothing but the button."""
         slack = self.slack
         if not buttons or not slack.bot_dm:
             return
         link = slack.permalink(mention.channel, answer_ts, as_user=True) if answer_ts else None
         text = f"Proposed in <{link}|your answer>:" if link else "Proposed in an answer posted as you:"
-        slack.post_markdown(slack.bot_dm, text, None, blocks=self.hub.actions.blocks(text, buttons))
+        posted = slack.post_markdown(slack.bot_dm, text, None, blocks=self.hub.actions.blocks(text, buttons))
+        if session and posted and posted[0]:
+            self.put(f"session:{slack.bot_dm}:{posted[0]}", session)
 
     def act(self, name: str, args: dict[str, Any], job: Job, ctx: JobContext) -> JobResult:
-        """An approved action; afterwards the thread continues from the action's session."""
+        """An approved action; afterwards the thread continues from the action's session, and so does the
+        thread its result was posted in (the bot's DM, when the answer was posted as the owner)."""
         result = super().act(name, args, job, ctx)
+        if name != "agent" or not result.session:
+            return result
         key = args.get("session_key")
-        if name == "agent" and key and result.session:
+        if key:
             self.put(key, result.session)
+        reply = job.payload.get("reply") or {}
+        if reply.get("channel") and reply.get("thread_ts"):
+            self.put(f"session:{reply['channel']}:{reply['thread_ts']}", result.session)
         return result
 
     # ------------------------------------------------------------------ Slack's agent sessions (agent_view)
@@ -747,7 +759,7 @@ class SlackAsk(Plugin):
                 buttons = self.offer_proposals(mention, proposals, result.session) if proposals else []
                 reply_ts = self.post(mention, text, result.engine, buttons)
                 if buttons and mention.as_user:
-                    self.offer_elsewhere(mention, reply_ts, buttons)
+                    self.offer_elsewhere(mention, reply_ts, buttons, result.session)
                 first = next((line.strip() for line in text.splitlines() if line.strip()), "")
                 outcome.summary = (first[:197] + "...") if len(first) > 200 else first
                 if reply_ts:
