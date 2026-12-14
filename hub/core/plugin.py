@@ -108,6 +108,7 @@ class Plugin:
             prompt=agent.ACT_PREAMBLE + str(args.get("instruction", "")).strip(),
             cwd=Path(args.get("cwd") or cfg.get("workdir", "~/dev/envoyai-backend")).expanduser(),
             session=agent.resumable(args.get("session")), mode="act", timeout=int(args.get("timeout", 2700)),
+            show_in_editor=True,
             mcp_servers=list(cfg.get("mcp_servers", [])) + ["linear", "datadog"],
             add_dirs=list(cfg.get("add_dirs", [])), repos=list(cfg.get("repos", [])),
             claude_allowed_tools=agent.ACT_CLAUDE_TOOLS, claude_settings=agent.ACT_CLAUDE_SETTINGS,

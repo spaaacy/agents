@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import threading
 import time
@@ -294,6 +295,21 @@ class Agent_(unittest.TestCase):
         result = agent.run_claude(task, execute=fake)
         self.assertEqual((result.text, result.session, result.cost_usd, result.refused, result.structured),
                          ("answer", "claude:c1", 0.3, 1, {"a": 1}))
+
+    def test_only_sessions_handed_back_are_labelled_for_the_editor(self):
+        seen = []
+
+        def fake(cmd, stdin, cwd, timeout, on_line, env, cancel):
+            seen.append(env.get("CLAUDE_CODE_ENTRYPOINT"))
+            on_line(json.dumps({"type": "result", "result": "ok", "session_id": "c1"}) + "\n")
+            return 0, ""
+
+        with mock.patch.dict("os.environ", {}, clear=False):
+            os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+            agent.run_claude(agent.AgentTask("q", Path(self.dir.name), run_dir=Path(self.dir.name)), execute=fake)
+            agent.run_claude(agent.AgentTask("q", Path(self.dir.name), run_dir=Path(self.dir.name), show_in_editor=True),
+                             execute=fake)
+        self.assertEqual(seen, [None, "agents-hub"])
 
     def test_run_drops_a_session_the_other_engine_owns(self):
         engine.choose("codex")

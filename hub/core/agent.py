@@ -30,6 +30,8 @@ from . import engine
 
 CLAUDE_JSON = Path.home() / ".claude.json"
 LOST_SESSION = ("no conversation found", "no rollout found", "session not found")
+# Claude keeps any CLAUDE_CODE_ENTRYPOINT but "cli" (which -p turns into the hidden "sdk-cli").
+EDITOR_ENTRYPOINT = "agents-hub"
 ENGINES = engine.ENGINES
 
 
@@ -56,6 +58,11 @@ class AgentTask:
     images: list[str] = field(default_factory=list)
     write_dirs: list[str] = field(default_factory=list)  # act mode: more folders it may write in
     repos: list[str] = field(default_factory=list)        # act mode: checkouts whose git data it may write
+    # A Claude session the hub hands back in Slack ("open in VS Code"). Claude marks a `claude -p` session
+    # "sdk-cli" and the VS Code extension leaves those out of its list, so its open link finds nothing;
+    # this labels the session EDITOR_ENTRYPOINT instead. Off for everything else, or every Slack question
+    # would show up in the editor's session list for the repo.
+    show_in_editor: bool = False
 
 
 @dataclass
@@ -244,8 +251,9 @@ def run_claude(task: AgentTask, cancel: threading.Event | None = None, execute: 
 
     try:
         git_env = engine.act_git_env() if task.mode == "act" else {}
+        label = {"CLAUDE_CODE_ENTRYPOINT": EDITOR_ENTRYPOINT} if task.show_in_editor else {}
         code, stderr = execute(claude_command(task, session_id, mcp_path), task.prompt, task.cwd, task.timeout,
-                               on_line, {**os.environ, **git_env, **task.env}, cancel)
+                               on_line, {**os.environ, **git_env, **label, **task.env}, cancel)
     except subprocess.TimeoutExpired:
         return AgentResult("claude", session=task.session, error=f"Claude did not finish within {task.timeout} seconds")
     except InterruptedError:

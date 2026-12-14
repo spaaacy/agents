@@ -107,6 +107,7 @@ class Background(Plugin):
         prompt = f"The task:\n{task}" + (f"\n\n{reminder}" if reminder else "")
         result = ctx.run_agent(agent.AgentTask(
             prompt=prompt, cwd=cwd, system=INSTRUCTIONS, timeout=int(self.config.get("timeout_seconds", 1800)),
+            show_in_editor=True,
             mcp_servers=list(cfg.get("mcp_servers", [])) + ["linear", "datadog"], add_dirs=list(cfg.get("add_dirs", [])),
             claude_allowed_tools=self.config.get("claude_allowed_tools", []),
             claude_settings=Path(__file__).resolve().parents[1] / "slack_ask" / "claude-settings.json",

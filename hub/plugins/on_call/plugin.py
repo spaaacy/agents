@@ -738,6 +738,7 @@ class OnCall(Plugin):
             env={"DD_API_KEY": keys[0], "DD_APP_KEY": keys[1]} if keys else {},
             timeout=int(self.config.get("timeout_seconds", 1500)),
             engine=engine_name,
+            show_in_editor=True,
         )
         result = run_agent(task)
         body = result.text if not result.error else f"the investigation failed: {result.error}"
