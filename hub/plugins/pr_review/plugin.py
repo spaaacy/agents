@@ -40,6 +40,8 @@ LOG = domain.LOG
 CHECK_MARK = "white_check_mark"          # what a reviewer puts on a #devs message once their approval is in
 APPROVAL_POLL_SECONDS = 180
 APPROVAL_WINDOW_SECONDS = 14 * 86400     # how long after the message an approval is still looked for
+SECOND_LOOK_POLL_SECONDS = 600           # how often posted reviews are checked for an answer from the author
+MAX_SECOND_LOOKS = 1                     # per PR, on its own; any further look is asked for (a #devs tag, !review)
 
 
 class Cancelled(Exception):
@@ -95,6 +97,7 @@ class PrReview(Plugin):
     priority = 30
     max_concurrent = 1
     _approvals_at = 0.0  # when the approvals were last looked up
+    _second_looks_at = 0.0  # when posted reviews were last checked for an answer
 
     # ------------------------------------------------------------------ config and state
 
@@ -190,6 +193,10 @@ class PrReview(Plugin):
                             await self.check_off(db, cfg)
                         except Exception:  # noqa: BLE001 - the check is a courtesy; the next round tries again
                             LOG.warning("could not look for approvals to check off", exc_info=True)
+                        try:
+                            await self.queue_second_looks(db, cfg)
+                        except Exception:  # noqa: BLE001 - the next round looks again
+                            LOG.warning("could not look for answered reviews", exc_info=True)
                 finally:
                     db.close()
                 await asyncio.to_thread(self.hub.stopping.wait, cfg["poll_seconds"])
@@ -212,8 +219,56 @@ class PrReview(Plugin):
         return self.enqueue(f"{repo}#{number}", {
             "request_id": row["id"], "message_ts": row["message_ts"], "repo": repo, "number": number,
             "url": f"https://github.com/{repo}/pull/{number}", "channel": cfg["channel_id"],
-            "direct": row["source"] == "dm", "reply": reply_target(row),
+            "direct": row["source"] == "dm", "reply": reply_target(row), "second_look": row["source"] == "followup",
         }, dedupe=f"{row['message_ts']}:{repo}:{number}")
+
+    # ------------------------------------------------------------------ a second look once the author answers
+
+    async def queue_second_looks(self, db: sqlite3.Connection, cfg: dict[str, Any], now: float | None = None) -> list[str]:
+        """Queue one more review of each PR whose author answered the posted review and pushed commits since.
+
+        In a month of posted reviews the authors pushed fixes on 30 of 42 PRs and nothing looked at them again.
+        The new request runs the same job at the new head; the review skill's Second look rule settles every
+        earlier finding, and it posts under the same guards as any review. Off with `"second_look": false` in
+        the plugin's config. One per PR: a review of its own second look would never end with agents answering.
+        Returns the PRs just queued.
+        """
+        now = time.time() if now is None else now
+        if not self.config.get("second_look", True) or now - self._second_looks_at < SECOND_LOOK_POLL_SECONDS:
+            return []
+        self._second_looks_at = now
+        newest: dict[tuple[str, int], sqlite3.Row] = {}
+        for row in db.execute("SELECT * FROM jobs WHERE status='posted' AND updated>=? ORDER BY updated",
+                              (now - domain.FOLLOW_UP_WINDOW,)):
+            newest[(row["repo"], row["number"])] = row
+        settled = {key: why for key, why in self.get("second_looks", {}).items()
+                   if key in {row["key"] for row in newest.values()}}
+        queued = []
+        for (repo, number), job in newest.items():
+            if job["key"] in settled:
+                continue
+            looks = db.execute("SELECT COUNT(*) FROM requests WHERE repo=? AND number=? AND source='followup'",
+                               (repo, number)).fetchone()[0]
+            if looks >= MAX_SECOND_LOOKS:
+                settled[job["key"]] = "already had its second look"
+                continue
+            try:
+                state, why = await domain.follow_up_due(cfg, job, now)
+            except Exception as error:  # noqa: BLE001 - one unreadable PR must not hold up the others
+                LOG.warning("could not tell whether %s#%s is owed a second look: %s", repo, number, error)
+                continue
+            if state == "wait":
+                continue
+            if state == "due":
+                with db:
+                    cursor = db.execute("INSERT INTO requests(message_ts,repo,number,source) VALUES (?,?,?,'followup')",
+                                        (f"{now:.6f}", repo, number))
+                self.enqueue_request(db.execute("SELECT * FROM requests WHERE id=?", (cursor.lastrowid,)).fetchone(), cfg)
+                LOG.info("second look queued for %s#%s: %s", repo, number, why)
+                queued.append(f"{repo}#{number}")
+            settled[job["key"]] = why
+        self.put("second_looks", settled)
+        return queued
 
     # ------------------------------------------------------------------ the check on a #devs message
 
@@ -322,7 +377,10 @@ class PrReview(Plugin):
     def started_line(self, job: Job) -> str | None:
         if job.payload.get("direct"):
             return None  # `!review` was answered with "on it"
-        return f"reviewing {slack_link(job.payload.get('url'), job.title.split('/', 1)[-1])}"
+        link = slack_link(job.payload.get("url"), job.title.split("/", 1)[-1])
+        if job.payload.get("second_look"):
+            return f"second look at {link}: the author answered the review and pushed fixes"
+        return f"reviewing {link}"
 
     def handle(self, job: Job, ctx: JobContext) -> JobResult:
         return asyncio.run(self._handle(job, ctx))
@@ -398,14 +456,23 @@ class PrReview(Plugin):
             LOG.info("Reviewing %s at %s with %s", pr["html_url"], head[:12], name)
             ctx.note(f"reviewing at {head[:12]} with {engine.describe(choice)}")
             checkout = await domain.prepare(cfg, pr, directory)
+            local = cfg.get("local_repos", {}).get(request["repo"])
 
             common: dict[str, Any] = {
                 "cwd": checkout, "mode": "review", "timeout": int(cfg["review_timeout_seconds"]), "engine": name,
-                "choice": choice,
+                "choice": choice, "env": domain.test_env(Path(local) if local else None, checkout),
                 "claude_allowed_tools": list(cfg.get("claude_allowed_tools", [])),
                 "claude_settings": CLAUDE_SETTINGS, "add_dirs": [str(domain.SKILLS)],
             }
-            first = await asyncio.to_thread(ctx.run_agent, agent.AgentTask(prompt=domain.review_prompt(name, pr), **common))
+            try:
+                earlier = await domain.earlier_review(cfg, db, request["repo"], request["number"], head)
+            except Exception as error:  # noqa: BLE001 - the review goes on from what the reviewer can read itself
+                LOG.warning("could not read the earlier review of %s: %s", pr["html_url"], error)
+                earlier = None
+            if earlier:
+                (directory / "earlier-review.md").write_text(earlier + "\n")
+            prompt = domain.review_prompt(name, pr, earlier, second_look=bool(earlier) and request["source"] == "followup")
+            first = await asyncio.to_thread(ctx.run_agent, agent.AgentTask(prompt=prompt, **common))
             if first.error == "cancelled" or ctx.cancel.is_set():
                 raise Cancelled
             if first.error or not first.text.strip() or not first.session:

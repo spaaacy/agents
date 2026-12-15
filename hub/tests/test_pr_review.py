@@ -521,6 +521,235 @@ class Dependencies(unittest.TestCase):
             self.assertFalse((checkout / "node_modules").exists())
 
 
+class BackendTests(unittest.TestCase):
+    """A backend review checkout can run the touched tests: none of 17 backend reviews could before."""
+
+    def layout(self, tmp):
+        local, checkout, venv = Path(tmp) / "main", Path(tmp) / "checkout", Path(tmp) / "venvs" / "envoy-abc"
+        site = venv / "lib" / "python3.12" / "site-packages"
+        site.mkdir(parents=True)
+        (venv / "bin").mkdir()
+        (venv / "bin" / "python").write_text("")
+        for folder in (local, local / "tms-ingestion", local / "evalkit", checkout, checkout / "tms-ingestion"):
+            folder.mkdir(parents=True, exist_ok=True)
+        (site / "envoy.pth").write_text(f"{local}\n")
+        (site / "envoy-tms-ingestion.pth").write_text(f"{local / 'tms-ingestion'}\n")
+        (site / "evalkit.pth").write_text(f"{local / 'evalkit'}\n")  # the PR's checkout has no evalkit folder
+        (site / "other.pth").write_text("import something; something.go()\n/somewhere/else\n")
+        (checkout / "pyproject.toml").write_text("")
+        (local / "pyproject.toml").write_text("")
+        return local, checkout, venv
+
+    def test_the_checkout_gets_poetrys_environment_and_its_own_code_first(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            local, checkout, venv = self.layout(tmp)
+            with patch.object(domain, "poetry_venv", new_callable=AsyncMock, return_value=venv):
+                asyncio.run(domain.reuse_dependencies(local, checkout))
+            self.assertEqual((checkout / ".venv").resolve(), venv.resolve())
+            env = domain.test_env(local, checkout)
+            self.assertEqual(env["ENVIRONMENT"], "test")
+            self.assertEqual(env["PYTHONPATH"].split(":"), [str(checkout / "tms-ingestion"), str(checkout)],
+                             "the main checkout's folders, moved into the review checkout, where they exist")
+
+    def test_nothing_is_set_without_a_linked_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            local, checkout, _ = self.layout(tmp)
+            self.assertEqual(domain.test_env(local, checkout), {})
+            self.assertEqual(domain.test_env(None, checkout), {})
+
+    def test_only_the_test_key_named_by_the_main_checkout_is_linked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            local, checkout, _ = self.layout(tmp)
+            test_key, prod_key = "a" * 64, "b" * 64
+            (local / "ejson-keys").mkdir()
+            (local / "ejson-keys" / test_key).write_text("test private key")
+            (local / "ejson-keys" / prod_key).write_text("production private key")
+            (local / "secrets").mkdir()
+            (local / "secrets" / "test.ejson").write_text(json.dumps({"_public_key": test_key}))
+            (checkout / "secrets").mkdir()
+            (checkout / "secrets" / "test.ejson").write_text(json.dumps({"_public_key": prod_key}))  # the PR's claim
+            domain.link_test_key(local, checkout)
+            self.assertEqual([path.name for path in (checkout / "ejson-keys").iterdir()], [test_key])
+            self.assertFalse((checkout / "ejson-keys").is_symlink(), "never the folder: it holds every environment's key")
+
+    def test_no_key_no_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            local, checkout, _ = self.layout(tmp)
+            domain.link_test_key(local, checkout)
+            self.assertFalse((checkout / "ejson-keys").exists())
+
+
+REVIEW_URL = A + '#pullrequestreview-77'
+NOW = 1_800_000_000.0
+
+
+def stamp(seconds_ago):
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(NOW - seconds_ago))
+
+
+class SecondLook(unittest.TestCase):
+    """Once the author answers a posted review and pushes, the PR gets one more look."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        old = patch.object(pr_plugin, 'OLD_DB', self.root / 'no-old.sqlite3')
+        old.start()
+        self.addCleanup(old.stop)
+        self.hub = Hub(HUB_CFG, state_dir=self.root / 'hub', with_slack=False)
+        self.plugin = self.hub.plugins['pr_review']
+        self.cfg = self.plugin.domain_cfg()
+        self.db = self.plugin.db()
+        self.addCleanup(self.db.close)
+        with self.db:
+            domain.put_setting(self.db, 'enabled_at', '1')
+            self.db.execute("INSERT INTO jobs(key,repo,number,head,base,status,directory,review_url,updated) "
+                            "VALUES('k1','envoy-ai/envoyai-backend',2909,?,?,'posted','/tmp/x',?,?)",
+                            ('a' * 40, 'b' * 40, REVIEW_URL, NOW - 3600))
+        self.job = self.db.execute("SELECT * FROM jobs").fetchone()
+        # What GitHub holds: the PR moved on an hour-old review, and the author replied half an hour ago.
+        self.pr = {**PR_JSON, 'head': {'sha': 'c' * 40}, 'requested_reviewers': []}
+        self.review = {'submitted_at': stamp(3600), 'body': 'Ready once the item below is fixed.\n<!-- slack-pr-review:k1 -->'}
+        self.comments = [
+            {'id': 1, 'pull_request_review_id': 77, 'path': 'a.py', 'line': 5, 'body': 'Should fix: it breaks',
+             'user': {'login': 'spaaacy'}, 'created_at': stamp(3600)},
+            {'id': 2, 'in_reply_to_id': 1, 'body': 'Fixed in abc123', 'user': {'login': 'steve'}, 'created_at': stamp(1800)},
+        ]
+        self.notes = []
+        self.commit_age = 2400
+
+    async def github(self, cfg, endpoint, *args):
+        if endpoint.endswith('/pulls/2909'):
+            return self.pr
+        if endpoint.endswith('/reviews/77'):
+            return self.review
+        if '/pulls/2909/comments' in endpoint:
+            return [self.comments]
+        if '/issues/2909/comments' in endpoint:
+            return [self.notes]
+        if '/commits/' in endpoint:
+            return {'commit': {'committer': {'date': stamp(self.commit_age)}}}
+        raise AssertionError(endpoint)
+
+    def due(self):
+        with patch.object(domain, 'github', side_effect=self.github):
+            return asyncio.run(domain.follow_up_due(self.cfg, self.job, NOW))
+
+    def test_due_once_the_author_replied_and_pushed_and_both_went_quiet(self):
+        self.assertEqual(self.due(), ('due', 'the author answered the review'))
+
+    def test_waits_while_the_head_is_the_reviewed_one(self):
+        self.pr['head']['sha'] = 'a' * 40
+        self.assertEqual(self.due()[0], 'wait')
+
+    def test_waits_for_an_answer(self):
+        self.comments.pop()
+        self.assertEqual(self.due(), ('wait', 'the author has not answered the review'))
+
+    def test_the_owners_own_reply_is_not_an_answer(self):
+        self.comments[1]['user']['login'] = 'spaaacy'
+        self.assertEqual(self.due()[0], 'wait')
+
+    def test_waits_while_the_author_is_still_pushing_or_replying(self):
+        self.commit_age = 60
+        self.assertEqual(self.due(), ('wait', 'the author is still pushing or answering'))
+        self.commit_age = 2400
+        self.comments[1]['created_at'] = stamp(120)
+        self.assertEqual(self.due()[0], 'wait')
+
+    def test_a_pr_comment_that_links_the_review_is_an_answer(self):
+        self.comments.pop()
+        self.notes.append({'body': f'Response to [this review]({REVIEW_URL}): fixed', 'user': {'login': 'myles'},
+                           'created_at': stamp(1800)})
+        self.assertEqual(self.due()[0], 'due')
+        self.notes[0]['body'] = 'unrelated comment'
+        self.assertEqual(self.due()[0], 'wait')
+
+    def test_asking_for_the_review_again_is_enough(self):
+        self.comments.pop()
+        self.pr['requested_reviewers'] = [{'login': 'spaaacy'}]
+        self.assertEqual(self.due(), ('due', 'the author asked for the review again'))
+
+    def test_a_closed_pr_is_never_looked_at_again(self):
+        self.pr['state'] = 'closed'
+        self.assertEqual(self.due()[0], 'never')
+
+    def queue(self, now=NOW):
+        with patch.object(domain, 'github', side_effect=self.github):
+            return asyncio.run(self.plugin.queue_second_looks(self.db, self.cfg, now))
+
+    def test_queues_one_request_and_never_a_second(self):
+        self.assertEqual(self.queue(), ['envoy-ai/envoyai-backend#2909'])
+        rows = [dict(row) for row in self.db.execute("SELECT * FROM requests")]
+        self.assertEqual([(row['source'], row['status']) for row in rows], [('followup', 'queued')])
+        job = self.hub.store.jobs(plugin='pr_review')[0]
+        self.assertTrue(job.payload['second_look'])
+        self.assertIn('second look at', self.plugin.started_line(job))
+        self.assertEqual(self.queue(NOW + 700), [], 'settled: this posted review has had its second look queued')
+        # The second look itself, once posted, is not looked at again on its own.
+        with self.db:
+            self.db.execute("INSERT INTO jobs(key,repo,number,head,base,status,directory,review_url,updated) "
+                            "VALUES('k2','envoy-ai/envoyai-backend',2909,?,?,'posted','/tmp/y',?,?)",
+                            ('c' * 40, 'b' * 40, A + '#pullrequestreview-78', NOW + 800))
+        self.assertEqual(self.queue(NOW + 1500), [])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM requests").fetchone()[0], 1)
+
+    def test_is_asked_at_most_every_ten_minutes_and_not_at_all_when_switched_off(self):
+        self.comments.pop()
+        self.assertEqual(self.queue(), [])
+        self.comments.append({'id': 2, 'in_reply_to_id': 1, 'body': 'Fixed', 'user': {'login': 'steve'}, 'created_at': stamp(1800)})
+        self.assertEqual(self.queue(NOW + 60), [], 'looked a minute ago')
+        self.plugin.config['second_look'] = False
+        self.assertEqual(self.queue(NOW + 700), [])
+        self.plugin.config['second_look'] = True
+        self.assertEqual(self.queue(NOW + 1400), ['envoy-ai/envoyai-backend#2909'])
+
+    def test_an_old_posted_review_is_left_alone(self):
+        with self.db:
+            self.db.execute("UPDATE jobs SET updated=?", (NOW - domain.FOLLOW_UP_WINDOW - 60,))
+        self.assertEqual(self.queue(), [])
+
+    def test_the_queued_job_runs_as_a_second_look(self):
+        self.plugin.config['reviews_dir'] = str(self.root / 'reviews')
+        self.assertEqual(self.queue(), ['envoy-ai/envoyai-backend#2909'])
+        job = self.hub.store.jobs(plugin='pr_review')[0]
+        first = agent.AgentResult('codex', text='the review', session='codex:s1')
+        second = agent.AgentResult('codex', session='codex:s1', structured=DRAFT)
+        ctx = FakeContext(self.root / 'run', [first, second])
+
+        async def fake_prepare(cfg, pr, directory):
+            (directory / 'checkout').mkdir(parents=True, exist_ok=True)
+            return directory / 'checkout'
+
+        with patch.object(domain, 'github', side_effect=self.github), \
+             patch.object(domain, 'prepare', side_effect=fake_prepare), \
+             patch.object(domain, 'finish_review', new_callable=AsyncMock), \
+             patch.object(domain, 'publish', new_callable=AsyncMock), \
+             patch.object(pr_plugin.engine, 'engine', return_value='codex'):
+            outcome = asyncio.run(self.plugin._handle(job, ctx))
+        self.assertEqual(outcome.status, 'done', outcome.error)
+        self.assertIn('This is a second look', ctx.tasks[0].prompt)
+        self.assertIn('Reply from steve', ctx.tasks[0].prompt)
+
+    def test_the_reviewer_is_handed_the_earlier_review_with_its_replies(self):
+        with patch.object(domain, 'github', side_effect=self.github):
+            text = asyncio.run(domain.earlier_review(self.cfg, self.db, 'envoy-ai/envoyai-backend', 2909, 'c' * 40))
+            same_head = asyncio.run(domain.earlier_review(self.cfg, self.db, 'envoy-ai/envoyai-backend', 2909, 'a' * 40))
+        self.assertIsNone(same_head)
+        self.assertIn('Finding 1, on a.py:5', text)
+        self.assertIn('Should fix: it breaks', text)
+        self.assertIn('Reply from steve', text)
+        self.assertNotIn('slack-pr-review', text)
+        pr = {**PR_JSON, 'head': {'sha': 'c' * 40}}
+        for engine_name in ('claude', 'codex'):
+            prompt = domain.review_prompt(engine_name, pr, text, second_look=True)
+            self.assertIn('<earlier-review>', prompt)
+            self.assertIn('This is a second look', prompt)
+            self.assertNotIn('This is a second look', domain.review_prompt(engine_name, pr, text))
+            self.assertNotIn('earlier-review', domain.review_prompt(engine_name, pr))
+
+
 class Migration(unittest.TestCase):
     def test_old_queue_is_copied_once_without_the_old_reviewer_choice(self):
         with tempfile.TemporaryDirectory() as root:
