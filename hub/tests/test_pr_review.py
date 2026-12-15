@@ -608,6 +608,7 @@ class SecondLook(unittest.TestCase):
                             "VALUES('k1','envoy-ai/envoyai-backend',2909,?,?,'posted','/tmp/x',?,?)",
                             ('a' * 40, 'b' * 40, REVIEW_URL, NOW - 3600))
         self.job = self.db.execute("SELECT * FROM jobs").fetchone()
+        self.plugin.put('second_looks_since', NOW - 7200)  # switched on before this review was posted
         # What GitHub holds: the PR moved on an hour-old review, and the author replied half an hour ago.
         self.pr = {**PR_JSON, 'head': {'sha': 'c' * 40}, 'requested_reviewers': []}
         self.review = {'submitted_at': stamp(3600), 'body': 'Ready once the item below is fixed.\n<!-- slack-pr-review:k1 -->'}
@@ -704,6 +705,21 @@ class SecondLook(unittest.TestCase):
         self.assertEqual(self.queue(NOW + 700), [])
         self.plugin.config['second_look'] = True
         self.assertEqual(self.queue(NOW + 1400), ['envoy-ai/envoyai-backend#2909'])
+
+    def test_never_reaches_back_to_a_review_posted_before_it_was_switched_on(self):
+        self.plugin.put('second_looks_since', None)  # first run ever: it starts counting from now
+        self.assertEqual(self.queue(), [])
+        self.assertEqual(self.plugin.get('second_looks_since'), NOW)
+        self.assertEqual(self.queue(NOW + 700), [], 'the review above was posted an hour before that')
+
+    def test_any_answered_re_review_is_a_second_look(self):
+        with patch.object(domain, 'github', side_effect=self.github):
+            text = asyncio.run(domain.earlier_review(self.cfg, self.db, 'envoy-ai/envoyai-backend', 2909, 'c' * 40))
+        self.assertIn(domain.ANSWERED, text)
+        self.comments.pop()
+        with patch.object(domain, 'github', side_effect=self.github):
+            unanswered = asyncio.run(domain.earlier_review(self.cfg, self.db, 'envoy-ai/envoyai-backend', 2909, 'c' * 40))
+        self.assertNotIn(domain.ANSWERED, unanswered)
 
     def test_an_old_posted_review_is_left_alone(self):
         with self.db:

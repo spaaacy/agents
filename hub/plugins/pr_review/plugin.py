@@ -237,9 +237,15 @@ class PrReview(Plugin):
         if not self.config.get("second_look", True) or now - self._second_looks_at < SECOND_LOOK_POLL_SECONDS:
             return []
         self._second_looks_at = now
+        # Only reviews posted since this was first switched on: it never reaches back to an old round on its
+        # own (a `!review` or a new #devs tag does that, and gets the same second look).
+        since = self.get("second_looks_since")
+        if since is None:
+            since = now
+            self.put("second_looks_since", since)
         newest: dict[tuple[str, int], sqlite3.Row] = {}
         for row in db.execute("SELECT * FROM jobs WHERE status='posted' AND updated>=? ORDER BY updated",
-                              (now - domain.FOLLOW_UP_WINDOW,)):
+                              (max(now - domain.FOLLOW_UP_WINDOW, float(since)),)):
             newest[(row["repo"], row["number"])] = row
         settled = {key: why for key, why in self.get("second_looks", {}).items()
                    if key in {row["key"] for row in newest.values()}}
@@ -471,7 +477,9 @@ class PrReview(Plugin):
                 earlier = None
             if earlier:
                 (directory / "earlier-review.md").write_text(earlier + "\n")
-            prompt = domain.review_prompt(name, pr, earlier, second_look=bool(earlier) and request["source"] == "followup")
+            # A second look whenever the author has answered the earlier review, however this run was asked for.
+            second_look = bool(earlier) and (request["source"] == "followup" or domain.ANSWERED in earlier)
+            prompt = domain.review_prompt(name, pr, earlier, second_look=second_look)
             first = await asyncio.to_thread(ctx.run_agent, agent.AgentTask(prompt=prompt, **common))
             if first.error == "cancelled" or ctx.cancel.is_set():
                 raise Cancelled

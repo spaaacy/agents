@@ -462,6 +462,7 @@ async def existing_review(cfg, job):
 FOLLOW_UP_WINDOW = 14 * 86400   # how long after a posted review a second look is still on offer
 FOLLOW_UP_QUIET = 15 * 60       # the author's round is over once the head and their answers have been still this long
 EARLIER_REVIEW_CHARS = 40_000   # the earlier review handed to the reviewer is cut here
+ANSWERED = "  Reply from "      # how earlier_review writes an answer under a finding
 
 
 def review_id(url: str | None) -> int | None:
@@ -536,7 +537,7 @@ async def earlier_review(cfg, db, repo: str, number: int, head: str) -> str | No
         line = comment.get("line") or comment.get("original_line")
         lines += ["", f"Finding {index}, on {comment['path']}:{line}", comment.get("body") or ""]
         for reply in sorted((r for r in replies if r.get("in_reply_to_id") == comment["id"]), key=lambda r: r["created_at"]):
-            lines.append(f"  Reply from {(reply.get('user') or {}).get('login')} at {reply['created_at']}: {reply.get('body') or ''}")
+            lines.append(f"{ANSWERED}{(reply.get('user') or {}).get('login')} at {reply['created_at']}: {reply.get('body') or ''}")
     posted = when(review["submitted_at"])
     notes = pages(await github(cfg, f"repos/{repo}/issues/{number}/comments?per_page=100", "--paginate", "--slurp"))
     later = [c for c in notes if when(c["created_at"]) > posted and (c.get("user") or {}).get("type") != "Bot"]
