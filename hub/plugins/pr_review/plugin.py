@@ -69,9 +69,14 @@ def brief(outcome: JobResult) -> str:
         error = (outcome.error or "no reason given").strip().splitlines()[0][:200]
         line = f"review failed: {error}"
     else:
-        status = (outcome.extra or {}).get("review_status")
-        line = {"posted": "posted", "superseded": "the PR changed during the review, so nothing got posted"}.get(
-            status, outcome.summary or "done")
+        extra = outcome.extra or {}
+        status = extra.get("review_status")
+        moved = ("the PR changed during the review, so it's being reviewed again at the new commit"
+                 if extra.get("reviewing_again") else
+                 "the PR changed during the review, so nothing got posted" + (
+                     " (it had already been reviewed again once: `!review` it when it settles)"
+                     if extra.get("moved_twice") else ""))
+        line = {"posted": "posted", "superseded": moved}.get(status, outcome.summary or "done")
     return f"{line}, <{outcome.link}|see it on GitHub>" if outcome.link and outcome.status != "failed" else line
 
 
@@ -214,13 +219,43 @@ class PrReview(Plugin):
                 queued.append(job)
         return queued
 
-    def enqueue_request(self, row: sqlite3.Row, cfg: dict[str, Any]) -> Job | None:
+    def enqueue_request(self, row: sqlite3.Row, cfg: dict[str, Any], *, rerun: bool = False) -> Job | None:
+        """One hub job for a request. ``rerun`` is the one extra review of a PR that moved during its first
+        (`review_again`): the same request under a job of its own, so it needs a dedupe key of its own."""
         repo, number = row["repo"], row["number"]
         return self.enqueue(f"{repo}#{number}", {
             "request_id": row["id"], "message_ts": row["message_ts"], "repo": repo, "number": number,
             "url": f"https://github.com/{repo}/pull/{number}", "channel": cfg["channel_id"],
             "direct": row["source"] == "dm", "reply": reply_target(row), "second_look": row["source"] == "followup",
-        }, dedupe=f"{row['message_ts']}:{repo}:{number}")
+            "rerun": rerun,
+        }, dedupe=f"{row['message_ts']}:{repo}:{number}" + (":rerun" if rerun else ""))
+
+    async def still_open(self, request: sqlite3.Row, cfg: dict[str, Any]) -> bool:
+        """Whether a PR whose review was dropped is still open: it moved, as opposed to merging or closing."""
+        try:
+            current = await domain.github(cfg, f"repos/{request['repo']}/pulls/{request['number']}")
+        except Exception as error:  # noqa: BLE001 - the request is closed out as before; `!review` still works
+            LOG.warning("could not tell whether %s#%s is still open: %s", request["repo"], request["number"], error)
+            return False
+        return current["state"] == "open"
+
+    def review_again(self, request: sqlite3.Row, cfg: dict[str, Any], db: sqlite3.Connection) -> bool:
+        """A PR that moved while it was reviewed gets one more review, at its new commit, on its own.
+
+        The publisher never posts a review of a commit the PR has left, and until 2026-12-15 that was the end
+        of it: the request was marked done, nothing reviewed the PR again, and a #devs tag told nobody (3 of
+        73 requests, two of them in two days, each a push or a merge of the base minutes into the run). The
+        same request goes back in the queue under a job marked ``rerun``; a rerun that is dropped the same
+        way is not chased (the owner is told instead), so a branch under active work cannot loop reviews.
+        Returns whether the review was queued.
+        """
+        with db:
+            db.execute("UPDATE requests SET status='queued' WHERE id=?", (request["id"],))
+        row = db.execute("SELECT * FROM requests WHERE id=?", (request["id"],)).fetchone()
+        if self.enqueue_request(row, cfg, rerun=True) is None:
+            return False
+        LOG.info("%s#%s moved during its review; reviewing it again", request["repo"], request["number"])
+        return True
 
     # ------------------------------------------------------------------ a second look once the author answers
 
@@ -384,6 +419,8 @@ class PrReview(Plugin):
         if job.payload.get("direct"):
             return None  # `!review` was answered with "on it"
         link = slack_link(job.payload.get("url"), job.title.split("/", 1)[-1])
+        if job.payload.get("rerun"):
+            return f"reviewing {link} again: it changed during the first review, so nothing was posted"
         if job.payload.get("second_look"):
             return f"second look at {link}: the author answered the review and pushed fixes"
         return f"reviewing {link}"
@@ -408,15 +445,17 @@ class PrReview(Plugin):
             retry = job.attempt > 1
             if request["status"] not in ("queued", "running") and not (retry and request["status"] == "failed"):
                 return JobResult("done", summary=f"request already {request['status']}", link=job.payload.get("url"))
-            outcome = await self.review(request, ctx, cfg, db, retry=retry)
-            if direct:
+            outcome = await self.review(request, ctx, cfg, db, retry=retry, rerun=bool(job.payload.get("rerun")))
+            # A #devs tag is told nothing as a rule (the review on GitHub is the news); a PR that moved twice
+            # has no review and no more on the way, so that one is said.
+            if direct or (outcome.extra or {}).get("moved_twice"):
                 self.tell_owner(job, outcome)
             return outcome
         finally:
             db.close()
 
     async def review(self, request: sqlite3.Row, ctx: Any, cfg: dict[str, Any], db: sqlite3.Connection, *,
-                     retry: bool = False, force_draft: bool = False) -> JobResult:
+                     retry: bool = False, force_draft: bool = False, rerun: bool = False) -> JobResult:
         key = None
         checkout: Path | None = None
         session: str | None = None
@@ -506,16 +545,22 @@ class PrReview(Plugin):
                 await domain.publish(cfg, db, db.execute("SELECT * FROM jobs WHERE key=?", (key,)).fetchone())
                 if db.execute("SELECT status FROM jobs WHERE key=?", (key,)).fetchone()["status"] == "drafted":
                     self.offer_draft(pr, key, directory, reply_target(request))  # posting isn't on: ask with buttons
-            with db:
-                db.execute("UPDATE requests SET status='done' WHERE id=?", (request["id"],))
+            row = db.execute("SELECT status, review_url FROM jobs WHERE key=?", (key,)).fetchone()
+            dropped = row["status"] == "superseded"
+            moved = dropped and await self.still_open(request, cfg)  # a PR that merged or closed is left alone
+            again = moved and not rerun and self.review_again(request, cfg, db)
+            if not again:  # a request that is being reviewed again stays open for that job
+                with db:
+                    db.execute("UPDATE requests SET status='done' WHERE id=?", (request["id"],))
             LOG.info("Review ready: %s", directory / "draft.md")
 
-            row = db.execute("SELECT status, review_url FROM jobs WHERE key=?", (key,)).fetchone()
             body = str(draft.get("body", "")).strip()
             first_line = body.splitlines()[0] if body else "(empty draft)"
             if row["status"] == "posted":
                 summary, link = f"posted: {first_line}", row["review_url"]
-            elif row["status"] == "superseded":
+            elif again:
+                summary, link = f"not posted, the PR changed during the review; reviewing it again: {first_line}", pr["html_url"]
+            elif dropped:
                 summary, link = f"not posted, the PR changed or closed during the review: {first_line}", pr["html_url"]
             else:
                 summary, link = f"drafted: {first_line}", pr["html_url"]
@@ -524,6 +569,7 @@ class PrReview(Plugin):
             return JobResult("done", summary=summary, link=link, engine=name, session=session,
                              tokens=sum(tokens) if tokens else None, cost=sum(costs) if costs else None,
                              extra={"review_key": key, "review_status": row["status"],
+                                    "reviewing_again": bool(again), "moved_twice": moved and rerun,
                                     "draft": str(directory / "draft.md"),
                                     "resume_command": resume_command(checkout, session)})
         except Cancelled:

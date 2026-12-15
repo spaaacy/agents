@@ -343,7 +343,8 @@ class Handle(unittest.TestCase):
         job.attempt = attempt
         return job
 
-    def run_handle(self, job, results, publish=None):
+    def run_handle(self, job, results, publish=None, pr=None):
+        pr = pr or PR_JSON
         ctx = FakeContext(self.root / 'run', results)
 
         async def fake_prepare(cfg, pr, directory):
@@ -356,7 +357,7 @@ class Handle(unittest.TestCase):
             (directory / 'draft.md').write_text('Summary\n' + payload['body'] + '\n')  # as the real one writes
             return payload
 
-        with patch.object(domain, 'github', new_callable=AsyncMock, return_value=PR_JSON), \
+        with patch.object(domain, 'github', new_callable=AsyncMock, return_value=pr), \
              patch.object(domain, 'prepare', side_effect=fake_prepare), \
              patch.object(domain, 'finish_review', side_effect=fake_finish), \
              patch.object(domain, 'publish', new_callable=AsyncMock, side_effect=publish) as pub, \
@@ -1171,6 +1172,115 @@ class DirectReview(DraftButtons):
         db.close()
         outcome, ctx, _ = self.run_handle(job, [])
         self.assertEqual((outcome.status, ctx.tasks, self.hub.slack.posts), ('cancelled', [], []))
+
+
+class MovedDuringReview(Handle):
+    """A PR that gets a push, or a merge of its base, while it is being reviewed: one more review on its own."""
+
+    MOVED = dict(PR_JSON, head={'sha': 'n' * 40})
+
+    def setUp(self):
+        super().setUp()
+        self.hub.slack = FakeSlack()
+        self.hub.actions = FakeActions()
+        db = self.plugin.db()
+        with db:
+            domain.put_setting(db, 'mode', 'post')
+            domain.put_setting(db, 'posting_authorized_at', '1')
+        db.close()
+
+    @staticmethod
+    async def dropped(cfg, db, job, approved=False):
+        domain.update_job(db, job['key'], 'superseded', error='PR changed or closed while it was reviewed; no comment posted')
+
+    @staticmethod
+    async def posted(cfg, db, job, approved=False):
+        domain.update_job(db, job['key'], 'posted', review_url=A + '#pullrequestreview-2')
+
+    def turns(self):
+        return [agent.AgentResult('codex', text='the review', session='codex:s1'),
+                agent.AgentResult('codex', text=json.dumps(DRAFT), session='codex:s1', structured=DRAFT)]
+
+    def rerun_job(self):
+        return next(j for j in self.hub.store.jobs(plugin='pr_review') if j.payload.get('rerun'))
+
+    def test_the_request_goes_back_in_the_queue_under_a_job_of_its_own(self):
+        outcome, _, _ = self.run_handle(self.job(), self.turns(), publish=self.dropped)
+        self.assertEqual(outcome.status, 'done', outcome.error)
+        self.assertTrue(outcome.extra['reviewing_again'])
+        self.assertFalse(outcome.extra['moved_twice'])
+        self.assertTrue(outcome.summary.startswith('not posted, the PR changed during the review; reviewing it again'))
+        jobs, requests = self.domain_rows()
+        self.assertEqual((jobs[0]['status'], requests[0]['status']), ('superseded', 'queued'))
+        first, again = sorted(self.hub.store.jobs(plugin='pr_review'), key=lambda j: bool(j.payload.get('rerun')))
+        self.assertEqual((first.payload['rerun'], again.payload['rerun']), (False, True))
+        self.assertEqual(again.payload['request_id'], first.payload['request_id'], 'the same request, not a new one')
+        db = self.plugin.db()
+        try:
+            self.assertEqual(self.plugin.enqueue_queued(db), [], 'the queued request is not picked up a third time')
+        finally:
+            db.close()
+        self.assertEqual(self.hub.slack.posts, [], 'a #devs tag is still told nothing while a review is on the way')
+
+    def test_the_second_review_runs_at_the_new_commit_and_posts(self):
+        self.run_handle(self.job(), self.turns(), publish=self.dropped)
+        outcome, ctx, _ = self.run_handle(self.rerun_job(), self.turns(), publish=self.posted, pr=self.MOVED)
+        self.assertEqual((outcome.status, outcome.extra['review_status']), ('done', 'posted'), outcome.error)
+        self.assertIn('n' * 12, ctx.notes[0])
+        jobs, requests = self.domain_rows()
+        self.assertEqual(sorted((j['head'][0], j['status']) for j in jobs), [('h', 'superseded'), ('n', 'posted')])
+        self.assertEqual(requests[0]['status'], 'done')
+
+    def test_a_pr_that_moves_again_is_not_chased_and_the_owner_is_told(self):
+        self.run_handle(self.job(), self.turns(), publish=self.dropped)
+        outcome, _, _ = self.run_handle(self.rerun_job(), self.turns(), publish=self.dropped, pr=self.MOVED)
+        self.assertTrue(outcome.extra['moved_twice'])
+        self.assertFalse(outcome.extra['reviewing_again'])
+        self.assertEqual(len(self.hub.store.jobs(plugin='pr_review')), 2, 'no third review')
+        self.assertEqual(self.domain_rows()[1][0]['status'], 'done')
+        (line,) = self.hub.slack.posts
+        self.assertEqual(line['channel'], 'D1')
+        self.assertTrue(line['text'].startswith('envoy-ai/envoyai-backend#2909: the PR changed during the review, '
+                                                'so nothing got posted'), line['text'])
+        self.assertIn('`!review` it when it settles', line['text'])
+
+    def test_a_pr_that_merged_or_closed_during_the_review_is_left_alone(self):
+        with patch.object(self.plugin, 'still_open', new_callable=AsyncMock, return_value=False):
+            outcome, _, _ = self.run_handle(self.job(), self.turns(), publish=self.dropped)
+        self.assertFalse(outcome.extra['reviewing_again'])
+        self.assertTrue(outcome.summary.startswith('not posted, the PR changed or closed during the review'))
+        self.assertEqual(len(self.hub.store.jobs(plugin='pr_review')), 1)
+        self.assertEqual(self.domain_rows()[1][0]['status'], 'done')
+        self.assertEqual(self.hub.slack.posts, [])
+
+    def test_still_open_reads_the_pr_and_an_unreadable_one_is_not_reviewed_again(self):
+        request = {'repo': 'envoy-ai/envoyai-backend', 'number': 2909}
+        cfg = self.plugin.domain_cfg()
+        for answer, expected in ((PR_JSON, True), (dict(PR_JSON, state='closed'), False)):
+            with patch.object(domain, 'github', new_callable=AsyncMock, return_value=answer):
+                self.assertIs(asyncio.run(self.plugin.still_open(request, cfg)), expected)
+        with patch.object(domain, 'github', new_callable=AsyncMock, side_effect=RuntimeError('gh is down')):
+            self.assertIs(asyncio.run(self.plugin.still_open(request, cfg)), False)
+
+    def test_a_review_asked_for_in_the_dm_says_it_is_being_reviewed_again(self):
+        self.plugin.cmd_review([A])
+        job = next(j for j in self.hub.store.jobs(plugin='pr_review') if j.payload.get('direct'))
+        self.run_handle(job, self.turns(), publish=self.dropped)
+        (line,) = self.hub.slack.posts
+        self.assertIn("so it's being reviewed again at the new commit", line['text'])
+        again = self.rerun_job()
+        self.assertTrue(again.payload['direct'], 'its outcome still answers where the review was asked for')
+        self.assertIsNone(self.plugin.started_line(again))
+
+    def test_the_started_line_says_why_it_is_reviewing_again(self):
+        self.run_handle(self.job(), self.turns(), publish=self.dropped)
+        line = self.plugin.started_line(self.rerun_job())
+        self.assertIn('again: it changed during the first review', line)
+
+    def test_a_posted_review_queues_nothing(self):
+        outcome, _, _ = self.run_handle(self.job(), self.turns(), publish=self.posted)
+        self.assertFalse(outcome.extra['reviewing_again'])
+        self.assertEqual(len(self.hub.store.jobs(plugin='pr_review')), 1)
 
 
 class ApprovedPublish(Publishing):
