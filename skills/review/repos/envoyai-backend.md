@@ -31,6 +31,12 @@ Wrong carrier-facing behavior; a prompt or tool change with no eval scenario in 
 - Any `az` invocation added to a script or poe target is called out.
 - A `CLAUDE.md` sentence made stale by the change is a finding.
 
+## Running the touched tests
+
+`ENVIRONMENT=test poetry run pytest -n 8 -m "unit and not external" <the test files for the changed code>`, in one call; `-m "integration and not db and not external"` runs the same way. Tests marked `db` need a migrated Postgres, which a review checkout does not have: list them under Not verified. Never a bare `pytest tests/` (an unmarked sweep calls real outside services), and no other runner (`uv run`, `.venv/bin/pytest`, `python -m pytest`): an unattended review is allowed this one command.
+
 ## Do not report
+
+The `Eval gate` check's status. It is not a required check: never call it required, never ask for a re-run, never repeat its failures. The exception is a failing scenario the PR adds or changes, or one that exercises a prompt, tool or agent entrypoint the PR touches: that is a finding about the PR. A gate that is red only on run errors ("Listener lost the hosted turn detector", an HTTP 429 from the turn detector) is the LiveKit development quota and says nothing about the PR.
 
 Anything ruff, mypy, bandit, the str-enum lint, the import-order hook, or `poe evals validate` already enforces. Generated files under `evals/harness/coverage/`. The content of `openapi-v1.json`, only whether it was regenerated. Pre-existing repo-wide FK/index drift. Formatting of `.svelte` or lockfile churn in sibling repos.

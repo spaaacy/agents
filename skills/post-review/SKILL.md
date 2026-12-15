@@ -17,19 +17,23 @@ Read the PR's existing reviews and comments before posting. Compare the reviewed
 
 Build the review from the findings, then go straight to step 2; running this skill is the go to post. The posted review is shown in the chat after.
 
-**Summary comment** (the review body), 3 to 6 sentences:
-- Line one: the call. "Ready once the two items below are fixed." / "Needs a rethink on X before the rest is worth polishing." / "Looks good, two nits."
+**Summary comment** (the review body), 3 to 6 sentences and never more. Count them before the draft is done; when over, cut from the bottom: the reader acts on the inline comments, the summary only tells them where to start.
+- Line one: the call, and it is about the code. "Ready once the two items below are fixed." / "Needs a rethink on X before the rest is worth polishing." / "Looks good, two nits." A review whose only open items are ticket notes, questions or nits opens with "Looks good", never with "Ready once the ticket ...".
 - The one thing that matters most and what it does to a user, carrier, customer, or on-call engineer.
-- If the change drifted from the ticket, say what was asked vs what shipped in one sentence.
-- Close with what to do first. If there are polish items, one sentence: "Nits inline: a, b, c."
+- The review's **Ticket notes** get one sentence between them, after the findings: "ENG-2566 still asks for a CSV export; the description explains why it was cut, so the ticket needs that line trimmed." A difference between ticket and code that nothing records is a finding and is written as one.
+- Close with what to do first. Polish gets one sentence that names at most three items ("Nits inline: a, b, c."); any more are counted, not listed ("plus two smaller doc nits").
+- Leave out what the author cannot act on: CI status, which tests the review ran or could not run, and checks that are red for reasons outside the PR. A **Not verified** item earns a sentence only when the call depends on it ("I could not run the browser tests, so the dialog closing is unconfirmed").
 - A follow-up review says so up front: it covers the commits since the earlier review (link that review when it was posted), and only the new findings are inline. An earlier finding the new commits fixed gets a few words, never a comment.
+- A second look (the review has **Earlier findings**) opens with their count: "All three findings from the earlier review are fixed." / "Two of the three are fixed; the timeout message still tells the rep to check a saved result that does not exist." A finding that was withdrawn is said plainly in a clause ("the bulk-extension timeout was wrong: the backend refuses more than one load there"). One that still stands gets one inline comment on the line as it is now; fixed ones get no comment.
 No headers, no tables, no severity counts. The body's last line is `<!-- review-skill head=<sha> -->`, with the full sha from the review's **Reviewed at** line: it is invisible on GitHub and tells the next `/review` what was already reviewed.
 
 **Inline comments**, one per Blocking and Should fix finding, anchored on the exact line from the review:
 - 1 to 3 sentences. Start with what breaks and for whom, then the fix in a few words. A suggestion block only when the fix is a self-contained few-line change.
 - Prefix with `Blocking:` or `Should fix:` and nothing else. Polish items become one-line `Nit:` comments only when they have a line and are worth the author's click; otherwise they live in the summary sentence.
+- The review's **Questions** become `Question:` comments on the line they are about, one or two sentences: what could not be established and what would settle it. A question asks; it never tells the author to change something.
+- A comment that asks only for paperwork (bring the ticket up to date, add a line to the description) is never `Blocking:`.
 - Merge findings that point at the same line into one comment.
-- Anchor lines must be in the PR diff. Check with `gh pr diff <pr>`; if the review's line is not in the diff, move the comment to the nearest changed line in that file or fold it into the summary. Never post a comment on an unchanged line.
+- Anchor lines must be in the PR diff. Check with `gh pr diff <pr>`; if the review's line is not in the diff, move the comment to the nearest changed line in that file. A finding with no changed line near it (a doc elsewhere the change made stale, a file that should exist) goes under the summary as a bullet: `path:line`, then one sentence. At most five such bullets; they do not count toward the summary's sentences. Never post a comment on an unchanged line.
 
 The review's shape, shown in the chat afterwards with its URL:
 
