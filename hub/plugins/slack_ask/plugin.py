@@ -1,11 +1,23 @@
-"""slack_ask: answer Aakif's Slack requests with the current agent (Codex or Claude), read-only.
+"""slack_ask: answer Slack requests to Aakif's bot with the current agent (Codex or Claude), read-only.
 
-Only the owner's messages are answered:
+What the owner's messages get answered:
 - an @mention of the bot in a channel or thread it was invited to, and any
   message in the bot's own DM: the bot answers, as itself;
 - in a DM or group DM the bot cannot join (Slack keeps apps out of DMs between
   people), a message that starts with a trigger word: answered under the
-  owner's name, marked "🤖 <engine>:", through the owner's user token.
+  owner's name, through the owner's user token.
+
+His teammates can call it too (config.json's "teammates"; 2026-12-16, so a
+question someone brings him no longer waits for him to tag the bot):
+- an @mention in a channel or thread the bot is in: answered as the bot;
+- in a DM or group DM with him, a message that tags the bot anywhere, or starts
+  with a trigger word: answered under his name, as when he tags it himself.
+A teammate is a full member of his Slack workspace (`Teammates`): never a bot,
+a guest, a deactivated account or someone from another company in a shared
+channel. The bot's own DM, the `!` commands, the stop button and every
+approve-to-act button stay his alone, and he gets one DM line when a teammate's
+request starts. The agent is told who asked; his own sessions are not read for
+anyone else.
 
 The trigger words are config.json's "trigger_words" (@dot) plus "@<the name people see>", never the username the app was created with
 as Slack reports it when the hub starts, so renaming the app needs no code
@@ -57,7 +69,7 @@ from typing import Any
 
 from hub.core import agent, session_threads
 from hub.core.plugin import Check, JobContext, Plugin
-from hub.core.slack import slack_link
+from hub.core.slack import escape, slack_link
 from hub.core.store import Job, JobResult
 from hub.core.voice import turn_reminder, voice_rules
 
@@ -106,6 +118,7 @@ class Mention:
     thread_ts: str  # the thread it belongs to; its own ts when top-level
     text: str
     as_user: bool = False  # answered under the owner's name, in a conversation the bot cannot join
+    asker: str | None = None  # the teammate who asked (their Slack user id); None when the owner did
 
     @property
     def key(self) -> str:
@@ -145,13 +158,21 @@ def mention_from_event(
     dm_as_user: bool,
     triggers: list[str] | tuple[str, ...] = DEFAULT_TRIGGERS,
     control_prefix: str | None = "!",
+    teammate: Callable[[str], bool] | None = None,
+    owners_dm: Callable[[str], bool] | None = None,
 ) -> Mention | None:
-    """The request in a Slack event, or None when the bot must not answer it."""
+    """The request in a Slack event, or None when the bot must not answer it.
+
+    ``teammate`` says whether someone other than the owner may call the bot (None: nobody may), and
+    ``owners_dm`` whether a DM or group DM is one the owner is in. Both are asked only once the message
+    is known to call the bot, so an ordinary message costs no lookup.
+    """
     # Edits, joins, deletions and every bot message (this one's included).
     if event.get("subtype") or event.get("bot_id"):
         return None
-    if event.get("user") != owner:
-        return None
+    user = event.get("user")
+    if user != owner:
+        return teammate_mention(event, bot_user_id, dm_as_user, triggers, teammate, owners_dm)
     channel, ts = event.get("channel"), event.get("ts")
     if not channel or not ts:
         return None
@@ -177,6 +198,83 @@ def mention_from_event(
         if request is not None:
             return Mention(channel, ts, thread_ts, request, as_user=True)
     return None
+
+
+def teammate_mention(
+    event: dict[str, Any],
+    bot_user_id: str | None,
+    dm_as_user: bool,
+    triggers: list[str] | tuple[str, ...],
+    teammate: Callable[[str], bool] | None,
+    owners_dm: Callable[[str], bool] | None,
+) -> Mention | None:
+    """A teammate's request: a real @mention where the bot is (Slack's app_mention), or, in a DM or group DM
+    with the owner, a message that tags the bot or starts with a trigger word. Never the bot's own DMs: a
+    teammate's DM with the bot arrives as the same kind of event as one with the owner, and only the owner's
+    sign-in being able to read the conversation tells them apart (``owners_dm``)."""
+    user, channel, ts = event.get("user"), event.get("channel"), event.get("ts")
+    if teammate is None or not user or not channel or not ts:
+        return None
+    thread_ts = event.get("thread_ts") or ts
+    text = event.get("text") or ""
+    kind, channel_type = event.get("type"), event.get("channel_type")
+    tagged = bool(bot_user_id) and f"<@{bot_user_id}" in text
+    if kind == "app_mention":
+        found = Mention(channel, ts, thread_ts, text, asker=user)
+    elif kind != "message" or channel_type not in ("im", "mpim") or not dm_as_user:
+        return None
+    elif channel_type == "mpim" and tagged:
+        return None  # left to app_mention, as for the owner: the bot may be in that group DM
+    else:
+        request = text if tagged else strip_trigger(text, bot_user_id, triggers)
+        if request is None:
+            return None
+        found = Mention(channel, ts, thread_ts, request, as_user=True, asker=user)
+    if found.as_user and (owners_dm is None or not owners_dm(channel)):
+        return None
+    return found if teammate(user) else None
+
+
+class Teammates:
+    """Who besides the owner may call the bot.
+
+    ``allowed`` is config.json's "teammates": true for every full member of the owner's Slack workspace, a
+    list of Slack user ids for only those people, false (or missing) for nobody. Whatever it says, a bot, a
+    deactivated account, a guest and someone from another company in a shared channel are never let in.
+    Slack is asked once per person an hour; a lookup that fails lets nobody in.
+    """
+
+    TTL_SECONDS = 3600
+    SLACKBOT = "USLACKBOT"  # Slack reports it as a person, not a bot; its reminders can carry a mention
+    OUTSIDER_FLAGS = ("deleted", "is_bot", "is_app_user", "is_workflow_bot", "is_restricted", "is_ultra_restricted",
+                      "is_stranger")
+
+    def __init__(self, web: Any, owner: str, allowed: Any) -> None:
+        self.web, self.owner, self.allowed = web, owner, allowed
+        self.cache: dict[str, tuple[float, bool]] = {}
+        self.team: str | None = None
+
+    def profile(self, user_id: str) -> dict[str, Any]:
+        return dict(self.web.users_info(user=user_id)["user"])
+
+    def __call__(self, user_id: str) -> bool:
+        if not self.allowed or not user_id or user_id in (self.owner, self.SLACKBOT):
+            return False
+        if isinstance(self.allowed, (list, tuple, set)) and user_id not in self.allowed:
+            return False
+        known = self.cache.get(user_id)
+        if known and time.time() - known[0] < self.TTL_SECONDS:
+            return known[1]
+        try:
+            if self.team is None:
+                self.team = self.profile(self.owner).get("team_id") or None
+            user = self.profile(user_id)
+        except Exception:  # noqa: BLE001 - needs users:read; nobody is let in on a guess
+            return False
+        outsider = any(user.get(flag) for flag in self.OUTSIDER_FLAGS)
+        ok = bool(self.team) and user.get("team_id") == self.team and not outsider
+        self.cache[user_id] = (time.time(), ok)
+        return ok
 
 
 # --------------------------------------------------------------------------- the prompt
@@ -285,12 +383,14 @@ def build_prompt(
     images: dict[str, Path | None] | None = None,
     auto: bool = False,
     origin: str | None = None,
+    asker: str | None = None,
 ) -> str:
     """The prompt for one request: the conversation around it, then the request.
 
     A resumed session already holds the thread up to its last answer, so it is
     sent only what came after that. ``images`` are the downloaded screenshots by Slack file id.
     ``origin`` says who started the thread when it was not this bot (a session's slack_me message).
+    ``asker`` is the name of the teammate who asked, when it was not Aakif.
     """
     is_reply = is_reply or (lambda msg: msg.get("user") == bot_user_id)
     images = images or {}
@@ -309,8 +409,9 @@ def build_prompt(
     else:
         request = render_text(strip_bot_mention(mention.text, bot_user_id), names)
         asked = next((msg for msg in conversation if msg.get("ts") == mention.ts), {})
-        lines.append("Aakif's request:")
-        lines.append((request or "(he only mentioned you: answer the open question above, speaking to whoever asked it)")
+        lines.append(f"{asker}'s request (a teammate at Envoy, not Aakif):" if asker else "Aakif's request:")
+        only = "they" if asker else "he"
+        lines.append((request or f"({only} only mentioned you: answer the open question above, speaking to whoever asked it)")
                      + file_notes(asked, images))
     reminder = turn_reminder() if reminder is None else reminder
     if reminder:
@@ -402,6 +503,8 @@ class SlackAsk(Plugin):
         self._session_status_ok: bool | None = None  # did Slack take the last agents.sessions.setStatus
         self._follow_timers: dict[str, threading.Timer] = {}
         self._follow_lock = threading.Lock()
+        self._teammates: Teammates | None = None
+        self._owners_dms: set[str] = set()
 
     # ------------------------------------------------------------------ settings
 
@@ -427,6 +530,30 @@ class SlackAsk(Plugin):
 
     def session_key(self, mention: Mention) -> str:
         return f"session:{mention.key}"
+
+    def teammates(self) -> Teammates | None:
+        """Who else may call the bot (config.json's "teammates"); None when only the owner may."""
+        allowed = self.config.get("teammates")
+        if not allowed or self.slack is None or getattr(self.slack, "web", None) is None:
+            return None
+        if self._teammates is None or self._teammates.allowed != allowed:
+            self._teammates = Teammates(self.slack.web, self.hub.owner, allowed)
+        return self._teammates
+
+    def owners_dm(self, channel: str) -> bool:
+        """Whether a DM or group DM is one the owner is in: his sign-in can read it. A teammate's own DM with
+        the bot is not, and answering there under his name would fail."""
+        if channel in self._owners_dms:
+            return True
+        user_web = getattr(self.slack, "user_web", None)
+        if user_web is None:
+            return False
+        try:
+            user_web.conversations_history(channel=channel, limit=1)
+        except Exception:  # noqa: BLE001 - channel_not_found, or Slack is down: not answered
+            return False
+        self._owners_dms.add(channel)
+        return True
 
     # ------------------------------------------------------------------ sources
 
@@ -459,11 +586,13 @@ class SlackAsk(Plugin):
         slack = self.slack
         mention = mention_from_event(
             event, self.hub.owner, slack.bot_user_id, slack.bot_dm, slack.dm_as_user,
-            self.triggers(), self.control_prefix,
+            self.triggers(), self.control_prefix, self.teammates(), self.owners_dm,
         )
         if mention is None:
             self.on_thread_reply(event)
             return
+        if mention.asker:
+            self.log.info("%s called the bot in %s", mention.asker, mention.key)
         if self.hand_to_session(mention):
             return
         self.cancel_follow(mention.channel, mention.thread_ts)  # a direct request covers the pending replies
@@ -526,6 +655,9 @@ class SlackAsk(Plugin):
             self.log.info("Aakif replied in %s:%s himself; no longer following it", channel, thread_ts)
             self.unfollow(channel, thread_ts)
             return
+        bot = self.slack.bot_user_id if self.slack is not None else None
+        if bot and f"<@{bot}" in str(event.get("text", "")):
+            return  # a teammate tagging the bot: a channel delivers it as a mention too, and that one is answered
         if int(record.get("auto", 0)) >= int(self.config.get("max_auto_replies", MAX_AUTO_REPLIES)):
             return
         self.schedule_follow(channel, thread_ts, ts, bool(record.get("as_user")))
@@ -718,7 +850,8 @@ class SlackAsk(Plugin):
         def prompt(resumed: bool) -> str:
             return build_prompt(mention, conversation, slack.bot_user_id, self.names(), resumed=resumed,
                                 is_reply=is_reply, images=images, auto=auto,
-                                origin=None if resumed else session_threads.origin_note(started_by))
+                                origin=None if resumed else session_threads.origin_note(started_by),
+                                asker=self.names()(mention.asker) if mention.asker else None)
 
         def shown(resumed: bool) -> list[Path]:
             # A resumed session already saw the images before its last answer; send only the new ones.
@@ -735,13 +868,16 @@ class SlackAsk(Plugin):
 
     def started_line(self, job: Job) -> str | None:
         payload = job.payload
-        if not payload.get("auto") or self.slack is None:
+        if self.slack is None or not (payload.get("auto") or payload.get("asker")):
             return None  # he asked, and the answer lands where he asked
         where = self.slack.permalink(payload["channel"], payload["ts"], as_user=bool(payload.get("as_user")))
-        return f"reading new replies in {slack_link(where, 'a thread I answered in')}"
+        if payload.get("auto"):
+            return f"reading new replies in {slack_link(where, 'a thread I answered in')}"
+        return f"{escape(self.names()(payload['asker']))} tagged me {slack_link(where, 'here')}: {escape(job.title)}"
 
     def handle(self, job: Job, ctx: JobContext) -> JobResult:
-        mention = Mention(**{k: job.payload[k] for k in ("channel", "ts", "thread_ts", "text", "as_user") if k in job.payload})
+        mention = Mention(**{k: job.payload[k] for k in ("channel", "ts", "thread_ts", "text", "as_user", "asker")
+                             if k in job.payload})
         auto = bool(job.payload.get("auto"))
         slack = self.slack
         if slack is None or slack.web is None:
@@ -800,7 +936,7 @@ class SlackAsk(Plugin):
         if slack is None:
             return {"connected": False}
         return {"connected": slack.connected, "bot": slack.bot_name, "answers_as_you_in_dms": slack.dm_as_user,
-                "triggers": self.triggers(),
+                "triggers": self.triggers(), "teammates_can_ask": bool(self.config.get("teammates")),
                 "agent_sessions": {None: "not tried yet", True: "on", False: "refused by Slack"}[self._session_status_ok]}
 
     def checks(self) -> list[Check]:

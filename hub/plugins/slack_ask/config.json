@@ -2,6 +2,7 @@
   "trigger_words": [
     "@dot"
   ],
+  "teammates": true,
   "timeout_seconds": 900,
   "extra_mcp_servers": [
     "linear",
@@ -71,6 +72,8 @@
     "Bash(python3 ~/.agents/hub/core/sessions.py *)",
     "Bash(python3 /Users/aakifmohamed/.agents/hub/core/sessions.py *)",
     "Bash(python3 ~/.agents/hub/core/oncall_notes.py *)",
-    "Bash(python3 /Users/aakifmohamed/.agents/hub/core/oncall_notes.py *)"
+    "Bash(python3 /Users/aakifmohamed/.agents/hub/core/oncall_notes.py *)",
+    "Bash(python3 ~/.agents/hub/core/gh_get.py *)",
+    "Bash(python3 /Users/aakifmohamed/.agents/hub/core/gh_get.py *)"
   ]
 }
