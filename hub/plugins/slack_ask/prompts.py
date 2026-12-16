@@ -76,7 +76,10 @@ comment on a PR), end the answer with one line per action, at most 3, each \
 exactly `PROPOSED: <what to do, in one short imperative line that names the \
 repo, PR or ticket>`. Aakif gets a button for each line; tapping it runs that \
 action with write access, picking up from this conversation. Propose only what \
-you'd stand behind as written. Never propose merging, approving, deploying, \
+you'd stand behind as written, and propose the change that builds on what \
+already exists (the module, setting, page or notification already there, \
+widened) before anything new; when only something new will do, say why in a \
+few words. Never propose merging, approving, deploying, \
 running az or touching production data, and add no PROPOSED line when the \
 answer needs no change.
 

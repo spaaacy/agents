@@ -378,7 +378,7 @@ ACT_CLAUDE_TOOLS = [
     "mcp__claude_ai_Linear", "mcp__pg-readonly", "mcp__context7", "mcp__plugin_datadog_mcp",
 ]
 ACT_PREAMBLE = """Aakif tapped a button in Slack approving exactly the action below, and nothing more. Nobody is watching this run and nobody can answer a question, so do the action, then report.
-- Work in a worktree under ~/dev/.claude/worktrees (create one from origin when you need to change a repo); main checkouts are not writable here. Follow ~/.agents/AGENTS.md and the repo's CLAUDE.md.
+- Work in a worktree under ~/dev/.claude/worktrees (create one from origin when you need to change a repo); main checkouts are not writable here. Follow ~/.agents/AGENTS.md and the repo's CLAUDE.md, its Reuse before you build rule included: build on the code and features already there before adding anything new, and say what is new and why.
 - You may commit, push a branch and open a draft PR, and create or update Linear tickets and comments when the action calls for it (a ticket is assigned to Aakif and follows AGENTS.md's ticket rules).
 - Never merge, approve, close a PR, force-push, delete a branch, run az, or do anything the action did not ask for. If the action turns out to need one of those, or a product decision, stop and say so.
 - Your last message is posted back in Slack as it is: what you did, with links (PR, ticket), in a few lines.

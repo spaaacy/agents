@@ -70,7 +70,7 @@ Read the whole diff of the fix commits as `/review` reads a PR, scoped to the fi
 - **Behavior ledger.** Every observable behavior the fix commits change that no finding asked for: defaults, conditions, ordering, removed branches, return values, error handling, human-facing copy. Each is UNREQUESTED unless a finding or the ticket traces to it.
 - **Weakened checks.** A test deleted, an assertion loosened, a skip or xfail added, a baseline, goldens, or standing-reds file edited, a lint or type ignore added, a fixture changed so an old assertion passes vacuously, an eval scenario softened. Each is Blocking; the fix round was not allowed to do any of it.
 - **Stale artifacts.** Generated files the fix should have regenerated (API specs, eval coverage matrices, prompt goldens), a `CLAUDE.md` sentence the fix makes stale, a migration head fork.
-- **The new code itself.** Edge cases, error paths, nullability, transaction boundaries, tenant scoping of what the fix added.
+- **The new code itself.** Edge cases, error paths, nullability, transaction boundaries, tenant scoping of what the fix added, and whether it added a helper, setting or second copy of a rule where an existing one would have done (`Reuse before you build` in `~/.agents/AGENTS.md`).
 - **Mergeability.** The branch still merges cleanly against its base; if pushed, what CI says (`gh pr checks <pr>`).
 
 Try to disprove each candidate against the code and drop anything you cannot confirm. Pre-existing issues the fix commits did not touch are out of scope unless a fix made them reachable.

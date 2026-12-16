@@ -32,15 +32,17 @@ Write these first; the page's top section and the chat summary are both made of 
 - ...
 - Defaults: <on or off by default, for which organizations, who can switch it and where>
 - Left out: <who or what this deliberately does not cover>
+- Net new: <each new setting, page, notification type or flow it adds, and the existing one it sits beside, if any; "nothing: it builds on what exists">
 - Data changes: <each new table or column: its name and what it holds; "none" when nothing new is stored>
 - Shipping: <open/draft/merged; what must deploy first; anything that must merge before or after it>
 ```
 
 Rules:
 
-- Eleven bullets at most, the Data changes line included. One sentence each, under about 25 words. Rank by how many people notice it, carriers and customers first.
+- Twelve bullets at most, the Data changes line included. One sentence each, under about 25 words. Rank by how many people notice it, carriers and customers first.
 - Write about people and what they experience: carriers, reps, admins, the broker, the team. Say what they see, receive, can do, or no longer get.
 - Quote customer-facing copy exactly when the PR adds or changes it (an email line, a message, a button label). Keep numbers, timings and limits as the PR states them.
+- Net new is what the PR adds that did not exist in any form, in product words (`Reuse before you build` in `~/.agents/AGENTS.md`): a setting, a page, a panel, a notification type, an email, a flow. When an existing one does a similar job, name it, so the reader sees there are now two. Something that widens what exists is not net new.
 - Data changes is the one place a table or column is named: every table and column the PR's migration adds (or removes), in backticks with a few words on what it holds, one bullet each when there are several. Indexes, constraints and type changes are left out, and so is a value stored in an existing settings record, which is not a new column. Read it from the migration in the diff, not the PR body.
 - Elsewhere, no file paths, function or class names, table or column names, migrations, metrics, tests, PR internals, or code. Say "the escalation email", not the renderer.
 - No jargon; spell out acronyms the first time. A change with no visible effect gets one bullet saying so in a few words (for example "notification emails that fail to send now retry"), or is left out if nobody would notice.

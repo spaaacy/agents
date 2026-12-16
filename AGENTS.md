@@ -63,6 +63,17 @@ Do not use it for refactoring, writing scripts from scratch, debugging business 
 3. Call `query-docs` with the selected id and the full question.
 4. Answer from the fetched docs.
 
+## Reuse before you build
+
+Before adding anything new, find what already does the job and build on that. Something new is the last choice and has to earn its place. A second way of doing one thing is two places to change, and they drift apart, so every rule, value and screen has one home. This covers everything an agent makes: code (a helper, a module, a table, a setting, an endpoint, a component, a job, a test fixture), product (a setting, a page, a panel, a notification, an email, a flow) and the work around them (a ticket, a monitor, a doc, a skill, a hook).
+
+- Look first. Search for it before writing it: the name you would give it, the words a person sees on screen, the table or setting it would sit beside, the feature that solved the same problem last time. Read what you find before deciding it does not fit.
+- Choose in this order: use what exists as it is; widen it (one more case, field, value or parameter); only then add something new.
+- One home per rule. Logic two places need is moved to one place and called from both, never copied; moving an existing piece to where both callers can reach it is part of the change. A value that can be worked out from what is stored is worked out, not stored again.
+- Product changes take the same test. Before a new setting, page, notification type or flow, check whether an existing one covers it or could be widened to: a field in an existing settings group before a new group, a filter on an existing page before a new page, one more case of an existing notification before a new type. A second screen or setting for something people already have is a product call: put it to Aakif as one.
+- When something new is right, say so in one line per new thing (what you searched, what came closest, why it does not fit), in the plan, the PR body or the report. A second way of doing something that has to exist ships with the one question that says which one to use.
+- Reuse is not more structure. No new layer, base class, option or helper for a case with one caller today; no reshaping of code the change does not need; no bending an existing thing until it behaves differently for the people or code already using it. When building on what exists would change what it does for someone else, that is a behavior change: say so, and ask when a person would notice.
+
 ## Working style
 
 - Own technical implementation decisions (shapes, naming, nullability, placement) and note the rationale; ask only about product behavior, data retention, or rollout risk.

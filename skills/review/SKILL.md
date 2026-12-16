@@ -52,24 +52,26 @@ In this priority order:
 In this priority order:
 
 1. **Repo doctrine.** Quotable violations of the repo's `repos/<name>.md` rules / `CLAUDE.md`, and any rule sentence the change makes stale.
-2. **Correctness.** Logic errors, edge cases, error and retry paths, transaction and concurrency boundaries, fail-open defaults, nullable misuse, unsafe casts, stringly-typed logic where a typed construct exists.
-3. **Tests that would fail.** Changed behavior with no test that regresses if it breaks; pins that no longer test anything; mocks that make a test pass vacuously. Run the touched modules' tests whenever the checkout can (the repo's `repos/` file gives the command); a test that could not run is listed under Not verified with the error, not skipped silently.
-4. **Mergeability.** Behind base, conflicts whose resolution would silently revert a sibling change, migration head forks.
-5. **Observability.** A new failure mode with no log, metric, or monitor; whether tomorrow's incident on this code is diagnosable.
-6. **Footprint.** Reimplemented helpers, duplication, speculative generality, dead code introduced or orphaned (confirm with a call-site search). Prefer deletion. This is polish and never blocks on its own.
-7. **Docs currency.** CLAUDE.md, READMEs, generated API specs, and doc pointers made stale by the change.
+2. **Reuse.** Anything the diff adds that the codebase or the product already has (`Reuse before you build` in `~/.agents/AGENTS.md`): a new helper, module, table, setting, endpoint, component, page, notification type or flow that does the job of an existing one; logic copied where it could be called; a second home for a rule that already has one. Name the existing one with `path:line` and say why it fits. The other direction counts as well: a layer, base class, option or helper added for a single caller.
+3. **Correctness.** Logic errors, edge cases, error and retry paths, transaction and concurrency boundaries, fail-open defaults, nullable misuse, unsafe casts, stringly-typed logic where a typed construct exists.
+4. **Tests that would fail.** Changed behavior with no test that regresses if it breaks; pins that no longer test anything; mocks that make a test pass vacuously. Run the touched modules' tests whenever the checkout can (the repo's `repos/` file gives the command); a test that could not run is listed under Not verified with the error, not skipped silently.
+5. **Mergeability.** Behind base, conflicts whose resolution would silently revert a sibling change, migration head forks.
+6. **Observability.** A new failure mode with no log, metric, or monitor; whether tomorrow's incident on this code is diagnosable.
+7. **Footprint.** Dead code introduced or orphaned (confirm with a call-site search), and anything built for a need the ticket does not have. Prefer deletion. This is polish and never blocks on its own.
+8. **Docs currency.** CLAUDE.md, READMEs, generated API specs, and doc pointers made stale by the change.
 
 ## 4. Verify, then rank
-Try to disprove every candidate against the actual code: read the callers, grep for usages, trace the path, run it when you can. Two kinds of claim are wrong more often than the rest, and each has its own proof:
+Try to disprove every candidate against the actual code: read the callers, grep for usages, trace the path, run it when you can. Three kinds of claim are wrong more often than the rest, and each has its own proof:
 - **Something is missing** ("nothing records X", "no caller checks Y", "it is never re-armed", "this test duplicates that one"). Run the search that would find it: the symbol, the metric or log name, the layer above or below that might already do it. Keep the search for **Verified by**. No search, no finding.
 - **An input reaches this line** ("a bulk request from the extension times out here", "this exception stops the removal"). Name where it enters (the route, task, event or screen) and read every hop from there to the line for a validation, a guard or an exception wrapper that stops or changes it. A trigger that cannot be named end to end is a hypothetical.
+- **Something already exists** ("this repeats X", "the Y setting already covers this"). Open the existing one and check it really fits: the same inputs, the same rule, the same people. One that would have to be bent, or would behave differently for the code or people already using it, is not a duplicate; say what it would take to widen it, or drop the finding.
 When the checkout can run tests, a claim a few-line test would settle is settled that way, not by reading.
 
 Drop anything you cannot confirm. A candidate that is plausible, failed its proof, and that the author could settle in one line may go under **Questions** instead; nothing else unconfirmed is reported. Do not report style, formatting, naming, anything the repo's linters or type checker already enforce, pre-existing issues the diff did not touch, or hypotheticals that need input the system never produces.
 
 Severity is production blast radius, not how interesting the finding is:
 - **Blocking**: an unrequested behavior change, a gap in the ticket's intent that nothing records (step 2.2), a rollout hazard, a doctrine violation the repo calls critical, or wrong behavior / data loss / security / tenant scoping.
-- **Should fix**: a real defect that is self-limiting or needs a rare precondition. Say what makes it self-limiting.
+- **Should fix**: a real defect that is self-limiting or needs a rare precondition. Say what makes it self-limiting. A second home for a rule, or a new setting, page or notification type beside an existing one that would do, is Should fix: two places to change that will drift. A small repeated helper is Polish.
 - **Polish**: footprint, consistency, docs. Say plainly that it is polish. Cap at five, count the rest.
 If a severity rests on something inferred rather than checked, say what it drops to if the inference is wrong.
 
@@ -87,7 +89,7 @@ Open with one line: `<n> blocking · <n> should fix · <n> polish`, or "No block
 **Ticket notes** — one line per recorded difference between the ticket and what shipped: what the ticket still says, what shipped, where the decision is written. Leave the section out when there are none.
 
 **Findings** — Blocking / Should fix / Polish, product findings before engineering findings within each tier. Each:
-- `path:line` — the issue, its trigger and consequence in one or two sentences. Fix: the smallest concrete change, or "delete". Verified by: what you ran or read; for a "missing" claim the search, for a "reaches this line" claim the entry point and the hops.
+- `path:line` — the issue, its trigger and consequence in one or two sentences. Fix: the smallest concrete change, or "delete". Verified by: what you ran or read; for a "missing" claim the search, for a "reaches this line" claim the entry point and the hops, for an "already exists" claim the existing one's `path:line`.
 
 **Questions** — at most three, one line each: what could not be established and what would settle it. Leave the section out when there are none.
 
