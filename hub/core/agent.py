@@ -320,7 +320,8 @@ def run_codex(task: AgentTask, cancel: threading.Event | None = None, execute: E
     elif task.mode == "act":
         writable = engine.default_write_dirs(task.repos) + [run_dir] + [Path(d).expanduser() for d in task.write_dirs]
         home = engine.prepare_codex_home(task.mcp_servers, act=True, write_dirs=writable)
-        cmd = engine.codex_command(task.cwd, output, session=session_id, schema=schema_path, images=task.images)
+        cmd = engine.codex_command(task.cwd, output, session=session_id, schema=schema_path, images=task.images,
+                                   run_hooks=True)
         env = engine.codex_env(home, {**engine.act_git_env(), **task.env})
     else:
         home = engine.prepare_codex_home(task.mcp_servers)
@@ -366,8 +367,9 @@ def run_codex(task: AgentTask, cancel: threading.Event | None = None, execute: E
 RUNNERS: dict[str, Callable[..., AgentResult]] = {"claude": run_claude, "codex": run_codex}
 
 # An approved action on Claude: its deny list (act-claude-settings.json) still refuses merging, approving,
-# force-pushing and az; this allow list lets it edit, commit, push and open PRs, and write Linear tickets.
-ACT_CLAUDE_SETTINGS = Path(__file__).resolve().parent / "act-claude-settings.json"
+# force-pushing and az, and its hooks are the guards (docker, schema, prompt) that stop what only Aakif
+# can approve; this allow list lets it edit, commit, push and open PRs, and write Linear tickets.
+ACT_CLAUDE_SETTINGS = engine.ACT_CLAUDE_SETTINGS
 ACT_CLAUDE_TOOLS = [
     "Read", "Grep", "Glob", "Edit", "Write", "MultiEdit",
     "Bash(git *)", "Bash(gh pr view *)", "Bash(gh pr diff *)", "Bash(gh pr list *)", "Bash(gh pr checks *)",

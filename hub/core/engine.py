@@ -44,6 +44,8 @@ ACT_CODEX_HOME = STATE / "codex-home-act"  # runs Aakif approved with a button: 
 USER_CODEX_HOME = Path(os.environ.get("CODEX_HOME_INTERACTIVE", Path.home() / ".codex"))
 RULES_FILE = HERE / "background.rules"
 ACT_RULES_FILE = HERE / "act.rules"
+# An approved Claude run's settings; its hooks are also the one list of guards an approved Codex run loads.
+ACT_CLAUDE_SETTINGS = HERE / "act-claude-settings.json"
 AGENTS_MD = Path.home() / ".agents" / "AGENTS.md"
 CODEX = os.environ.get("CODEX_BIN", str(Path.home() / ".local" / "bin" / "codex"))
 CLAUDE = os.environ.get("CLAUDE_BIN", str(Path.home() / ".local" / "bin" / "claude"))
@@ -411,6 +413,28 @@ def default_write_dirs(repos: list[str] | None = None) -> list[Path]:
     return dirs
 
 
+def act_hooks(settings: Path | None = None) -> dict[str, Any]:
+    """hooks.json for an approved Codex run: the guards an approved Claude run loads, each listed once.
+
+    Nobody can answer a schema or prompt question in these runs, so the guards (~/.agents/hooks) are what
+    stops a commit that adds a table or changes a prompt he has not approved. Claude's matchers name
+    Claude's tools, so they are dropped: each guard reads the command or patch it is handed and lets
+    everything else through.
+    """
+    try:
+        groups = json.loads((settings or ACT_CLAUDE_SETTINGS).read_text()).get("hooks") or {}
+    except (OSError, ValueError):
+        groups = {}
+    out: dict[str, list[dict[str, Any]]] = {}
+    for event, entries in groups.items():
+        seen: list[dict[str, Any]] = []
+        for entry in entries:
+            seen += [hook for hook in entry.get("hooks") or [] if hook not in seen]
+        out[event] = [{"hooks": [hook]} for hook in seen]
+    return {"description": "Written by ~/.agents/hub/core/engine.py from act-claude-settings.json. Edits here are lost.",
+            "hooks": out}
+
+
 def prepare_codex_home(mcp_names: list[str] | None = None, home: Path | None = None,
                        choice: dict[str, Any] | None = None, *, act: bool = False,
                        write_dirs: list[Path] | None = None) -> Path:
@@ -433,6 +457,12 @@ def prepare_codex_home(mcp_names: list[str] | None = None, home: Path | None = N
     _link(USER_CODEX_HOME / "sessions", home / "sessions")
     if act and AGENTS_MD.exists():
         _link(AGENTS_MD, home / "AGENTS.md")  # his rules for tickets, migrations, PRs
+    hooks = home / "hooks.json"
+    if act:
+        # Run with codex_command(run_hooks=True): Codex skips a hook nobody has trusted in this home.
+        hooks.write_text(json.dumps(act_hooks(), indent=2) + "\n")
+    else:
+        hooks.unlink(missing_ok=True)  # a read-only run cannot commit, so it loads none
     for stale in (home / "rules").glob("*.rules"):
         if stale.name != rules.name:
             stale.unlink()
@@ -463,15 +493,20 @@ def codex_env(home: Path, extra: dict[str, str] | None = None) -> dict[str, str]
 
 
 def codex_command(cwd: Path, output: Path, *, session: str | None = None,
-                  schema: Path | None = None, images: list[str] | None = None) -> list[str]:
+                  schema: Path | None = None, images: list[str] | None = None,
+                  run_hooks: bool = False) -> list[str]:
     """One unattended ``codex exec`` turn (a new session, or ``session`` resumed); the prompt goes on stdin.
 
     Model, effort, sandbox and approvals come from the home's config.toml, so a
-    resumed turn gets the same limits as the first.
+    resumed turn gets the same limits as the first. ``run_hooks`` is for a home whose hooks.json the hub
+    wrote itself (an approved run's guards): Codex runs only hooks someone trusted by hand, and nobody
+    opens these homes to do that.
     """
     cmd = [CODEX, "exec"]
     if session:
         cmd += ["resume"]
+    if run_hooks:
+        cmd += ["--dangerously-bypass-hook-trust"]
     for image in images or []:
         # Before the other flags: `-i` takes several values and would swallow a positional after it.
         cmd += ["-i", image]

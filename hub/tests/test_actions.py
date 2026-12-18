@@ -136,6 +136,60 @@ class ActHome(unittest.TestCase):
             self.assertEqual((home / "AGENTS.md").read_text(), "rules")
             self.assertEqual([p.name for p in (home / "rules").iterdir()], ["act.rules"])
 
+    GUARDS = ("docker-guard.py", "schema-guard.py", "prompt-guard.py")
+
+    def test_an_approved_claude_run_loads_the_guards_on_commands_and_file_writes(self):
+        """Nobody can answer a schema or prompt question in these runs, so the guards stop the commit."""
+        before = json.loads(agent.ACT_CLAUDE_SETTINGS.read_text())["hooks"]["PreToolUse"]
+        on = {(entry["matcher"], Path(hook["command"]).name) for entry in before for hook in entry["hooks"]}
+        for guard in ("schema-guard.py", "prompt-guard.py"):
+            self.assertIn(("Bash", guard), on)
+            self.assertIn(("Write|Edit|MultiEdit", guard), on)
+        self.assertIn(("Bash", "docker-guard.py"), on)
+        for entry in before:
+            for hook in entry["hooks"]:
+                self.assertTrue(Path(hook["command"]).expanduser().exists(), hook["command"])
+
+    def test_an_approved_codex_run_loads_the_same_guards(self):
+        with tempfile.TemporaryDirectory() as root:
+            user = Path(root) / "user"
+            user.mkdir()
+            (user / "auth.json").write_text("{}")
+            (user / "config.toml").write_text("")
+            with mock.patch.object(engine, "USER_CODEX_HOME", user):
+                act = engine.prepare_codex_home([], home=Path(root) / "act", choice=engine.DEFAULT, act=True,
+                                                write_dirs=[Path(root) / "worktrees"])
+                plain = Path(root) / "plain"
+                plain.mkdir()
+                (plain / "hooks.json").write_text("{}")  # left by an older build
+                engine.prepare_codex_home([], home=plain, choice=engine.DEFAULT)
+            groups = json.loads((act / "hooks.json").read_text())["hooks"]["PreToolUse"]
+            self.assertEqual([Path(g["hooks"][0]["command"]).name for g in groups], list(self.GUARDS))
+            self.assertTrue(all("matcher" not in g for g in groups))  # Claude's tool names mean nothing to Codex
+            self.assertFalse((plain / "hooks.json").exists())
+
+    def test_an_approved_codex_run_needs_no_trust_click_for_its_guards(self):
+        """The hub writes that hooks file itself; without the flag Codex would skip every hook in it."""
+        flag = "--dangerously-bypass-hook-trust"
+        self.assertIn(flag, engine.codex_command(Path("/w"), Path("/o"), run_hooks=True))
+        self.assertIn(flag, engine.codex_command(Path("/w"), Path("/o"), session="s1", run_hooks=True))
+        self.assertNotIn(flag, engine.codex_command(Path("/w"), Path("/o")))
+        seen = {}
+
+        def fake(cmd, stdin, cwd, timeout, on_line, env, cancel):
+            seen["cmd"] = cmd
+            Path(cmd[cmd.index("-o") + 1]).write_text("ok")
+            return 0, ""
+
+        with tempfile.TemporaryDirectory() as root:
+            task = agent.AgentTask("do it", Path(root), mode="act", run_dir=Path(root) / "run")
+            with mock.patch.object(engine, "prepare_codex_home", return_value=Path(root) / "home"):
+                agent.run_codex(task, execute=fake)
+            self.assertIn(flag, seen["cmd"])
+            with mock.patch.object(engine, "prepare_codex_home", return_value=Path(root) / "home"):
+                agent.run_codex(agent.AgentTask("read it", Path(root), run_dir=Path(root) / "run"), execute=fake)
+            self.assertNotIn(flag, seen["cmd"])
+
     def test_act_runs_route_git_hooks_through_the_push_guard(self):
         env = engine.act_git_env()
         self.assertEqual((env["GIT_CONFIG_KEY_0"], Path(env["GIT_CONFIG_VALUE_0"]).name), ("core.hooksPath", "git-hooks"))
