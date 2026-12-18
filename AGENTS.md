@@ -75,6 +75,19 @@ Before adding anything new, find what already does the job and build on that. So
 - When something new is right, say so in one line per new thing (what you searched, what came closest, why it does not fit), in the plan, the PR body or the report. A second way of doing something that has to exist ships with the one question that says which one to use.
 - Reuse is not more structure. No new layer, base class, option or helper for a case with one caller today; no reshaping of code the change does not need; no bending an existing thing until it behaves differently for the people or code already using it. When building on what exists would change what it does for someone else, that is a behavior change: say so, and ask when a person would notice.
 
+## Reviewed by another model
+
+Everything built or fixed here is reviewed by a model from a different provider before Aakif merges it: what Claude writes, Codex reviews, and the other way round. That reviewer shares none of your habits or blind spots, has not seen this conversation, and reads only the code, the tests and the PR. Work for that reader, not for yourself:
+
+- Nothing is right because it reads right to you. A claim that the change works, that nothing else changes, or that it matches production is backed by something the reviewer can check: the test and its result, the command and its output, the line it rests on. What was not checked is said plainly.
+- Do not reach for the approach your own model favours. Follow what the repo already does (`Reuse before you build`); where the change leaves the repo's pattern, the PR body says why.
+- Leave nothing that only makes sense with this conversation in your head. A decision made here (a product call Aakif answered, a trade-off, something deliberately left out) goes in the PR body, in a line.
+- Your own read of your work is not a review. Run it and say what ran; never report something as checked because it looks correct.
+- A finding from the other model is evidence to weigh, not an order and not noise. Check it against the code as it is now: fix it when it holds, and when it does not, answer with the evidence. Never wave one off because the code is deliberate, and never accept one because a reviewer said it.
+- It cuts both ways. Reviewing another model's work, judge it by the repo's rules and by what breaks in production, not by how you would have written it.
+
+Scrutiny is not a reason to add defensive code, comments or structure nobody asked for. The change that survives review is the smallest one that is right and shown to be right.
+
 ## Working style
 
 - Own technical implementation decisions (shapes, naming, nullability, placement) and note the rationale; ask only about product behavior, data retention, or rollout risk.
