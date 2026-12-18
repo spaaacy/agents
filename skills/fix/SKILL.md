@@ -73,6 +73,8 @@ Fixes go in as their own commit with the repo's commit convention, the message n
 
 Two failed attempts on the same check means stop fixing that check and report what was tried; the loop keeps watching the others.
 
+A tick whose fix changed what the PR delivers (an eval or prompt fix that changes what the agent says or does, never a rebase, a lint fix or a test fix) brings the PR's impact record up to date after the push, following `~/.agents/skills/impact/SKILL.md`: a new version whose trigger says what was fixed.
+
 ## 5. Things this skill does not do
 
 Never merge (see the top). Never weaken a test, an eval, a baseline, a coverage floor, a lint rule, or a type ignore to pass. Never change product behaviour, prompts, or copy to satisfy a check, except through the eval fix in `evals.md`. Never comment on or edit the PR body, request reviewers, or re-request review. Never push to any branch but the PR's head. Never run `az`. When a decision is the author's, put it under `needs you:` and keep working what can still be worked; only when nothing is left to do until they answer does the tick end by asking it with the client's structured question tool (Claude Code: `AskUserQuestion`; Codex: `request_user_input`; otherwise a numbered list in chat with lettered options), the recommended option first.
@@ -87,6 +89,7 @@ checks: <n> pass, <n> pending (<names>), <n> fail (<names>; mark the ones that a
 did: <this tick's changes: rebased onto origin/<base> (<short sha>), <old> → <new>, conflicts and how each was resolved; fix commits; re-runs; or "nothing">
 tested: <what ran locally and the result; what was not run and why>        (only when this tick changed something)
 evals: <the triage or fix line from evals.md>                              (only when evals ran)
+impact: <KEY> v<n> (<what changed>)                                      (only when a fix changed what the PR delivers)
 needs you: <a stopped conflict, the main-checkout reset command, an author's spec call, an eval product call or standing red, a drafted Linear ticket, or nothing>
 next: <when the next tick is, or "done, ready for you to merge">
 ```

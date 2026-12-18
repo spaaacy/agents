@@ -22,10 +22,13 @@ The skills under `skills/` are one lifecycle, and each one names its neighbours 
 /pickup <ticket>        context + how it'd work (impact-style), then on go: worktree, test-first build, draft PR
   /review <pr>          the author's own pre-PR review (read-only); run again, it reviews only what's new since
     /post-review        posts it as one GitHub review; /review asks whether to run it
-  /impact <pr>          one page: what a PR delivers, real before/after screenshots of what it changes, its new tables/columns
+  /impact <pr>          the PR's product record, kept from the day it opens until it merges: what it delivers, a flowchart of how it works,
+                        real before/after screenshots, its new tables/columns, and every later change as a numbered version; one fixed layout
+                        (skills/impact/render.py), posted as a dark PDF on the ticket and linked from the PR body;
+                        /pickup, /address-review and /fix keep it up to date on their own
   /screenshots <pr>     real before/after screens of a frontend PR (or the emails a backend PR changes), posted on its Linear ticket and linked from the PR body;
                         /pickup and /address-review run it on their own
-  /impact <pr> text     the short chat summary only; `schema` the database diagram only
+  /impact <pr> text     the short chat summary only; `schema` the database part only
   /fix <pr|ticket>      keeps PRs level with development and CI green, triages red evals; never merges
   reviewers comment
   /address-review <pr>  verify the findings, then fix, reply, push, and get the required CI checks green

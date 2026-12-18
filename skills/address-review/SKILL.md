@@ -95,6 +95,8 @@ Push the branch from the worktree first (`git push origin <headRefName>`, never 
 
 A frontend PR (`envoyai-web`, `envoyai-chrome-plugin`, `envoyai-chat-ui`) whose round changed something on screen, or a backend PR whose round changed an email, gets its screenshots refreshed after the push, following `~/.agents/skills/screenshots/SKILL.md` (it updates the ticket's comment and the body's Screenshots section in place). A round that only touched tests, types or logic nobody sees leaves them alone.
 
+A round that changed what the PR delivers (what a carrier, customer, rep or admin sees or gets, a default, what is left out, how the flow works, a table or column, what has to ship first) then brings the PR's impact record up to date, following `~/.agents/skills/impact/SKILL.md`: a new version whose trigger names the round and its reviewers ("Review round 2 (Steve, Myles)"), after the screenshots are refreshed so it can reuse them. A round that changed nothing a person would notice (tests, types, structure) adds no version. A PR with no record yet gets its first one.
+
 ### Clear the required checks
 
 The round is not done until every required check passes on the pushed head. Required means `gh pr checks <pr> --required`, read live; a check that is not on it (the backend's `Eval gate` above all) never holds the round: it is not waited on and not fixed here, that is `/fix`'s, and the report only names it when it is red.
@@ -113,6 +115,7 @@ decisions I made: <technical calls and why, one line each>
 not done: <anything skipped or blocked, and why>
 pushed: <branch> at <head> (<n> commits)
 screenshots: <refreshed on the ticket | unchanged | backend, no email changed>
+impact: <KEY> v<n> (<what changed, in a few words>) | unchanged at v<n>
 replies: <the reply URLs>
 checks: <required: all pass | <name> red: <why, what was tried>>; not required: <Eval gate pass / red / still running, not waited on>
 next: /verify-fixes <pr> in a fresh conversation

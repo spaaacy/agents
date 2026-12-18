@@ -10,7 +10,7 @@ Two steps, always in order, each ending with a stop:
 1. **Context** (the default): read everything, lay out how it would work (for an Investigation ticket, an options page instead), change nothing: no branch, no worktree, no edits, no Linear writes, no PR.
 2. **Work**: runs only when the user says so after step 1 ("go", "start", or this skill again with keys). If step 1 has not run in this conversation, run it first and stop there.
 
-Flow: this is the first skill in the PR lifecycle. It ends with a draft PR (a frontend one, or a backend one that changes an email, with its screenshots, through `/screenshots`); the author then runs `/review <pr>` on it, `/fix <pr>` keeps it level with `development` and its required checks green while reviewers read it, and fixes any red in its `Eval gate` the PR itself caused, their comments are worked with `/address-review <pr>` and checked with `/verify-fixes <pr>`, the user merges, and `/linear-sweep` moves the ticket once it ships. The worktree this skill creates is the one every later skill reuses, and `/cleanup` removes it once the PR has shipped.
+Flow: this is the first skill in the PR lifecycle. It ends with a draft PR (a frontend one, or a backend one that changes an email, with its screenshots, through `/screenshots`) and version 1 of its impact record (`/impact`), which later rounds keep up to date; the author then runs `/review <pr>` on it, `/fix <pr>` keeps it level with `development` and its required checks green while reviewers read it, and fixes any red in its `Eval gate` the PR itself caused, their comments are worked with `/address-review <pr>` and checked with `/verify-fixes <pr>`, the user merges, and `/linear-sweep` moves the ticket once it ships. The worktree this skill creates is the one every later skill reuses, and `/cleanup` removes it once the PR has shipped.
 To put the main checkouts on this ticket's stack and remove the approved worktrees, use `/spotlight <ticket>`.
 
 # Step 1: context
@@ -130,6 +130,8 @@ Push the branch with `git -C <worktree> push -u origin <branch>`, so the branch 
 
 A draft PR in `envoyai-web`, `envoyai-chrome-plugin` or `envoyai-chat-ui`, or a backend draft PR that changes an email (its look or its words), then gets its screenshots, with no go to wait for: follow `~/.agents/skills/screenshots/SKILL.md` for it (real before/after screens posted on the ticket, the body's Screenshots section pointing there).
 
+Every draft PR this skill opens then gets its impact record, with no go to wait for: follow `~/.agents/skills/impact/SKILL.md` for the ticket once all of its PRs are open (one record covers them), as version 1 with the trigger "Pull request opened". It reuses the screenshots just captured, and puts the PDF on the ticket and an `## Impact` section in each PR's body.
+
 Never mark it ready for review, never approve, never merge, never enable auto-merge, and never move the Linear ticket's state. Those are the user's, always, and a finished PR is not an instruction to merge it.
 
 ## Report, then stop
@@ -139,6 +141,7 @@ Never mark it ready for review, never approve, never merge, never enable auto-me
 did: <what changed, one line per area>
 tests: <what ran, red-first or not, and the result>
 screenshots: <n posted on the ticket | no visible change | backend, no email changed>
+impact: <KEY> v1 on the ticket, linked from #<n> | not posted: <why>
 decisions I made: <technical calls and why, one line each>
 net new: <each new module, setting, table or screen and why nothing existing fit | nothing, all of it builds on what exists>
 not done: <skipped, blocked, or deliberately out of scope, and why>
