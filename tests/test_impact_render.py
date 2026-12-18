@@ -1,10 +1,13 @@
 import base64
 import copy
+import hashlib
 import importlib.util
 import json
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "skills/impact/render.py"
@@ -15,6 +18,12 @@ spec.loader.exec_module(render)
 
 # The smallest PNG there is: one transparent pixel.
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+
+FLOW = """flowchart TD
+  due("A reminder comes due") --> covered{"Does the load have a carrier?"}:::new
+  covered -->|No| sent("The reminder goes out")
+  covered -->|Yes| quiet("Nothing is sent"):::new
+"""
 
 RECORD = {
     "key": "ENG-1",
@@ -31,12 +40,7 @@ RECORD = {
     "defaults": "On for every organization.",
     "data_changes": ["`offer.held_at`: when the offer was held."],
     "shipping": "Open. Nothing has to deploy first.",
-    "flow": {"caption": "A held offer is checked against the load before every reminder.",
-             "after": [
-                 {"kind": "start", "text": "A reminder comes due"},
-                 {"kind": "check", "text": "Does the load have a carrier?", "state": "new", "branches": [
-                     {"label": "No", "steps": [{"kind": "outcome", "text": "The reminder goes out"}]},
-                     {"label": "Yes", "steps": [{"kind": "outcome", "text": "Nothing is sent", "state": "new"}]}]}]},
+    "flow": {"caption": "A held offer is checked against the load before every reminder.", "after": FLOW},
     "screens": [{"label": "Load Details › Offers", "before": "shots/1-before.png", "after": "shots/1-after.png"}],
     "messages": [{"label": "The carrier's email", "text": "Still with the team on load 5001."}],
     "database": {"counts": "1 new column", "revision": "20261216_x", "tables": [
@@ -55,6 +59,11 @@ RECORD = {
 }
 
 
+def drawn(flows):
+    """Stands in for Mermaid: one marked picture per flow and palette."""
+    return {f"{side}-{theme}": f'<svg data-flow="{side}-{theme}"></svg>' for side in flows for theme in render.THEMES}
+
+
 class Folder(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -69,7 +78,9 @@ class Folder(unittest.TestCase):
 
     def page(self, record=RECORD, **kwargs):
         render.check(record, self.folder)
-        return render.Page(record, self.folder).html(render.TEMPLATE, **kwargs)
+        flow = record.get("flow") or {}
+        flows = drawn({side: flow[side] for side in render.FLOW_SIDES if flow.get(side)})
+        return render.Page(record, self.folder, flows).html(**kwargs)
 
     def problems(self, change):
         record = copy.deepcopy(RECORD)
@@ -85,11 +96,12 @@ class Page(Folder):
         order = [page.index(f'id="{name}"') for name in ("changes", "flow", "screens", "database", "notshown", "history")]
         self.assertEqual(order, sorted(order))
         for text in ("Held offers stop reminding", "envoyai-backend/pull/3455", "abcdef012", "ENG-1", "On for every organization.",
-                     "Does the load have a carrier?", "Load Details › Offers", "example data", "Still with the team on load 5001.",
-                     "1 new column", "+ held_at", "30 other existing columns", "offer.load_id → loads.id", "Review round 1 (Steve)",
-                     "Pull request opened"):
+                     "A held offer is checked against the load", "Load Details › Offers", "example data",
+                     "Still with the team on load 5001.", "1 new column", "+ held_at", "30 other existing columns",
+                     "offer.load_id → loads.id", "Review round 1 (Steve)", "Pull request opened"):
             self.assertIn(text, page)
         self.assertEqual(page.count("data:image/png;base64,"), 2)
+        self.assertNotIn("<script", page)  # the page a person opens runs nothing
 
     def test_only_what_the_newest_version_touched_is_marked(self):
         page = self.page()
@@ -142,8 +154,108 @@ class Page(Folder):
 
     def test_narrow_screen_rules_never_apply_to_the_pdf(self):
         """A printed page reports its paper's width: a bare max-width rule would fold the PDF into one column."""
-        for sheet in render.TEMPLATES.glob("*.css"):
-            self.assertNotIn("@media (max-width", sheet.read_text(), sheet.name)
+        self.assertNotIn("@media (max-width", render.STYLE.read_text())
+
+
+class Flowchart(Folder):
+    def test_the_page_carries_both_drawings_and_the_pdf_only_the_dark_one(self):
+        page, printed = self.page(), self.page(for_print=True)
+        self.assertIn('data-flow="after-light"', page)
+        self.assertIn('data-flow="after-dark"', page)
+        self.assertNotIn('data-flow="after-light"', printed)
+        self.assertIn('data-flow="after-dark"', printed)
+
+    def test_before_and_after_are_labelled_only_when_both_are_shown(self):
+        self.assertNotIn('class="flowcap"', self.page())
+        both = copy.deepcopy(RECORD)
+        both["flow"]["before"] = "flowchart TD\n  due(\"A reminder comes due\") --> sent(\"The reminder goes out\")\n"
+        page = self.page(both)
+        self.assertLess(page.index(">Before<"), page.index(">After<"))
+        self.assertIn('data-flow="before-dark"', page)
+
+    def test_the_key_names_only_the_marks_the_flow_uses(self):
+        page = self.page()
+        self.assertIn("new step", page)
+        self.assertNotIn("changed step", page)
+        self.assertNotIn("step removed", page)
+
+    def test_a_flow_is_top_down_and_leaves_its_look_to_the_page(self):
+        def flow(text):
+            return lambda r: r["flow"].update(after=text)
+        self.assertIn("starts with `flowchart TD`", self.problems(flow("flowchart LR\n  a --> b")))
+        self.assertIn("no `classDef` line", self.problems(flow(FLOW + "  classDef new fill:#f00;\n")))
+        self.assertIn("no `style` line", self.problems(flow(FLOW + "  style due fill:#f00\n")))
+        self.assertIn("no `%%{init}%%` directive", self.problems(flow('%%{init: {"theme": "forest"}}%%\n' + FLOW)))
+        self.assertIn("`done` is not a step mark", self.problems(flow(FLOW.replace(":::new", ":::done", 1))))
+        self.assertIn("Mermaid text", self.problems(flow([{"kind": "step", "text": "x"}])))
+
+    def test_the_flowchart_takes_its_colours_from_the_page(self):
+        tones = render.palettes(render.STYLE.read_text())
+        self.assertNotEqual(tones["light"]["bg"], tones["dark"]["bg"])
+        self.assertEqual(tones["dark"]["font-body"], tones["light"]["font-body"])  # fonts are set once, for both
+        source = render.flow_source(FLOW, tones["dark"])
+        self.assertTrue(source.startswith(FLOW.rstrip()))
+        self.assertIn(f"classDef new fill:{tones['dark']['accent-wash']},stroke:{tones['dark']['accent']}", source)
+        self.assertIn("classDef removed", source)
+
+    def chrome(self, answer):
+        """draw_flows with Chrome and the library faked: returns what Chrome was asked and what came back."""
+        seen = {}
+
+        def run(cmd, **kwargs):
+            seen["page"] = Path(cmd[-1].replace("file://", "")).read_text()
+            body = base64.b64encode(json.dumps(answer).encode()).decode()
+            return types.SimpleNamespace(stdout=f'<html><pre id="drawn">{body}</pre></html>')
+
+        with mock.patch.object(render, "find_chrome", lambda: "/chrome"), \
+                mock.patch.object(render, "mermaid_library", lambda: Path("/vendor/mermaid.min.js")):
+            try:
+                seen["out"] = render.draw_flows({"after": FLOW}, run=run)
+            except render.RecordError as error:
+                seen["error"] = str(error)
+        return seen
+
+    def test_each_flow_is_drawn_once_per_palette(self):
+        seen = self.chrome({"after-light": {"svg": "<svg>l</svg>"}, "after-dark": {"svg": "<svg>d</svg>"}})
+        self.assertEqual(seen["out"], {"after-light": "<svg>l</svg>", "after-dark": "<svg>d</svg>"})
+        self.assertIn('src="file:///vendor/mermaid.min.js"', seen["page"])
+        jobs = json.loads(seen["page"].split("const jobs = ", 1)[1].split(";\n", 1)[0].replace("<\\/", "</"))
+        self.assertEqual(set(jobs), {"light", "dark"})
+        self.assertIn("classDef new", jobs["dark"]["flows"]["after-dark"])
+        self.assertNotEqual(jobs["light"]["config"]["themeVariables"], jobs["dark"]["config"]["themeVariables"])
+
+    def test_text_mermaid_cannot_read_is_refused_with_its_reason(self):
+        seen = self.chrome({"after-light": {"error": "Parse error on line 3:\n  a -->"}, "after-dark": {"error": "x"}})
+        self.assertIn("flow.after is not a flowchart Mermaid can draw: Parse error on line 3: a -->", seen["error"])
+
+    def test_the_library_is_the_pinned_file_or_nothing(self):
+        good = b"mermaid build"
+        with mock.patch.object(render, "VENDOR", self.folder / "vendor"), \
+                mock.patch.object(render, "MERMAID_SHA256", hashlib.sha256(good).hexdigest()):
+            with self.assertRaises(render.RecordError) as raised:
+                render.mermaid_library(fetch=lambda url: b"something else")
+            self.assertIn("not the file this script pinned", str(raised.exception))
+            self.assertFalse((self.folder / "vendor").exists())
+            path = render.mermaid_library(fetch=lambda url: good)
+            self.assertEqual(path.read_bytes(), good)
+
+            def offline(url):
+                raise OSError("no network")
+            self.assertEqual(render.mermaid_library(fetch=offline), path)  # kept: the next run needs no network
+            path.write_bytes(b"tampered")
+            with self.assertRaises(render.RecordError):
+                render.mermaid_library(fetch=offline)
+
+    @unittest.skipUnless(render.find_chrome() and (render.VENDOR / f"mermaid-{render.MERMAID_VERSION}.min.js").is_file(),
+                         "needs Chrome and the downloaded Mermaid build")
+    def test_real_mermaid_draws_the_flow_and_refuses_broken_text(self):
+        out = render.draw_flows({"after": FLOW})
+        self.assertEqual(set(out), {"after-light", "after-dark"})
+        self.assertIn("Does the load have a carrier?", out["after-dark"])
+        self.assertTrue(out["after-dark"].startswith("<svg"))
+        with self.assertRaises(render.RecordError) as raised:
+            render.draw_flows({"after": "flowchart TD\n  a -->"})
+        self.assertIn("flow.after is not a flowchart Mermaid can draw", str(raised.exception))
 
 
 class Refusals(Folder):
@@ -167,19 +279,6 @@ class Refusals(Folder):
     def test_a_screenshot_that_is_not_there_is_named(self):
         self.assertIn("no file shots/missing.png", self.problems(lambda r: r["screens"][0].update(after="shots/missing.png")))
 
-    def test_a_flow_too_wide_for_the_page_is_refused(self):
-        def wide(record):
-            leaf = [{"kind": "outcome", "text": "x"}]
-            pair = lambda: [{"kind": "check", "text": "q?", "branches": [{"label": "a", "steps": leaf}, {"label": "b", "steps": leaf}]}]
-            record["flow"]["after"] = [{"kind": "check", "text": "q?", "branches": [
-                {"label": "a", "steps": pair()}, {"label": "b", "steps": pair()}, {"label": "c", "steps": leaf}]}]
-        self.assertIn("5 paths side by side is too wide", self.problems(wide))
-
-    def test_a_check_needs_branches_and_only_a_check_has_them(self):
-        self.assertIn("a check has two or more branches", self.problems(lambda r: r["flow"]["after"][1].pop("branches")))
-        self.assertIn("only a check has branches",
-                      self.problems(lambda r: r["flow"]["after"][0].update(branches=[{"label": "a", "steps": []}])))
-
     def test_a_new_column_says_what_it_holds(self):
         self.assertIn("a new column says what it holds",
                       self.problems(lambda r: r["database"]["tables"][0]["columns"][1].pop("holds")))
@@ -188,10 +287,16 @@ class Refusals(Folder):
 class Files(Folder):
     def test_render_writes_the_page_and_keeps_the_version(self):
         self.write(RECORD)
-        written = render.render(self.folder, pdf=False)
+        asked = []
+        written = render.render(self.folder, pdf=False, draw=lambda flows: asked.append(flows) or drawn(flows))
         self.assertEqual(set(written), {"page", "snapshot"})
+        self.assertEqual(asked, [{"after": FLOW}])
         self.assertIn("Held offers stop reminding", written["page"].read_text())
         self.assertEqual(json.loads((self.folder / "versions/v2.json").read_text())["versions"][-1]["n"], 2)
+
+    def test_a_record_with_no_flow_draws_none(self):
+        self.write({k: v for k, v in RECORD.items() if k != "flow"})
+        render.render(self.folder, pdf=False, draw=lambda flows: self.fail("nothing to draw"))
 
     def test_the_pdf_is_named_for_the_record_and_its_version(self):
         self.write(RECORD)
@@ -201,9 +306,8 @@ class Files(Folder):
             seen["dark"] = 'data-theme="dark"' in page_html
             out.write_bytes(b"%PDF")
 
-        original, render.write_pdf = render.write_pdf, fake_pdf
-        self.addCleanup(setattr, render, "write_pdf", original)
-        written = render.render(self.folder)
+        with mock.patch.object(render, "write_pdf", fake_pdf):
+            written = render.render(self.folder, draw=drawn)
         self.assertEqual(written["pdf"].name, "ENG-1-impact-v2.pdf")
         self.assertTrue(seen["dark"])
 
@@ -214,9 +318,8 @@ class Files(Folder):
             calls.append(cmd)
             Path(next(a for a in cmd if a.startswith("--print-to-pdf=")).split("=", 1)[1]).write_bytes(b"%PDF")
 
-        original, render.find_chrome = render.find_chrome, lambda: "/chrome"
-        self.addCleanup(setattr, render, "find_chrome", original)
-        render.write_pdf("<html></html>", self.folder / "out.pdf", run=run)
+        with mock.patch.object(render, "find_chrome", lambda: "/chrome"):
+            render.write_pdf("<html></html>", self.folder / "out.pdf", run=run)
         self.assertIn("--no-pdf-header-footer", calls[0])
         self.assertIn(f"--window-size={render.PAGE_WIDTH},1600", calls[0])
 

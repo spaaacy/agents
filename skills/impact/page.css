@@ -1,6 +1,31 @@
-/* Structure every impact page shares. A template file after this one sets the tokens (colours, fonts)
-   and its own layout. The one rule both keep: --chg marks what the newest version added or changed,
-   and nothing else on the page uses that colour. */
+/* The one look every impact record has: a single reading column, a serif title, thin rules.
+   render.py reads the colours below to draw the flowchart in the same palette, so they are
+   plain hex values, one set for light and one for dark. --chg marks what the newest version
+   added or changed, and nothing else on the page uses that colour. */
+:root {
+  /* layout: a single reading column; figures and the database run the full width of it */
+  --bg: #f6f7f9; --surface: #ffffff; --code: #eceef1; --ink: #14181d; --muted: #58616c;
+  --line: #dde1e6; --line-strong: #9aa4af; --accent: #1d5c8a; --accent-wash: #e4eef6;
+  --chg: #a85400; --chg-wash: #fbecd4;
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --font-body: "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --page: 1000px; --gap: 52px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0f1317; --surface: #161b21; --code: #1e252d; --ink: #e8ebef; --muted: #98a2ad;
+    --line: #262e37; --line-strong: #5a6673; --accent: #7fb9e2; --accent-wash: #15283a;
+    --chg: #f0a63e; --chg-wash: #33240c;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f1317; --surface: #161b21; --code: #1e252d; --ink: #e8ebef; --muted: #98a2ad;
+  --line: #262e37; --line-strong: #5a6673; --accent: #7fb9e2; --accent-wash: #15283a;
+  --chg: #f0a63e; --chg-wash: #33240c;
+}
 * { box-sizing: border-box; min-width: 0; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--font-body); overflow-x: clip; }
@@ -55,40 +80,27 @@ h3 { font: 600 13px var(--font-mono); letter-spacing: 0.06em; text-transform: up
 .term dd { font-size: 15px; }
 .term ul { display: flex; flex-direction: column; gap: 4px; }
 
-/* how it works */
-.flowfig { --flow-bg: var(--surface); background: var(--flow-bg); border: 1px solid var(--line); border-radius: 12px; padding: 28px 20px 18px; display: flex; flex-direction: column; gap: 22px; overflow-x: auto; }
-/* Before and after sit side by side when both fit and stack when they do not: a PDF cannot scroll sideways. */
-.flows { display: flex; flex-wrap: wrap; justify-content: space-evenly; align-items: flex-start; gap: 36px 40px; }
-.flowcol { display: flex; flex-direction: column; align-items: center; gap: 16px; flex: 0 0 auto; max-width: 100%; }
+/* how it works: a top-down Mermaid flowchart. render.py draws it to a picture once in each palette, from the
+   colours above, so the page needs no script and the PDF needs no network. */
+.flowfig { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 28px 20px 18px; display: flex; flex-direction: column; gap: 22px; }
+.flows { display: flex; flex-direction: column; gap: 34px; }
+.flowcol { display: flex; flex-direction: column; align-items: center; gap: 16px; }
 .flowcap { font: 600 11px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding: 2px 10px; border: 1px solid var(--line-strong); border-radius: 999px; }
-.flow { display: flex; flex-direction: column; align-items: center; }
-.node { position: relative; width: max-content; min-width: 120px; max-width: 250px; padding: 10px 16px; border: 1.5px solid var(--line-strong); border-radius: 8px; background: var(--bg); font-size: 14px; line-height: 1.35; text-align: center; }
-.branch .branch .node { max-width: 200px; }
-.node small { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
-.node .tag { position: absolute; top: -9px; right: 10px; margin: 0; background: var(--flow-bg); color: var(--accent); border-color: var(--accent); }
-.node-start { border-style: dashed; border-radius: 999px; color: var(--muted); background: transparent; }
-.node-check { border-color: var(--ink); border-radius: 4px; font-weight: 600; }
-.node-check::before { content: "check"; display: block; margin-bottom: 2px; font: 600 10px var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
-.node-outcome { border-radius: 999px; }
-/* What the pull request adds or changes in the flow is in the accent; --chg stays for version marks. */
-.node.st-new, .node.st-changed { border-color: var(--accent); background: var(--accent-wash); }
-.node.st-removed { border-style: dashed; color: var(--muted); }
-.node.st-removed .ntext { text-decoration: line-through; }
-.arrow, .stem { flex: none; width: 2px; background: var(--line-strong); }
-.arrow { position: relative; height: 26px; }
-.arrow::after { content: ""; position: absolute; left: 50%; bottom: -1px; transform: translateX(-50%); border: 5px solid transparent; border-top: 7px solid var(--line-strong); border-bottom: 0; }
-.stem { height: 14px; }
-.branches { display: flex; align-items: flex-start; justify-content: center; }
-.branch { position: relative; flex: 1 0 auto; display: flex; flex-direction: column; align-items: center; padding: 30px 14px 0; }
-.branch::before { content: ""; position: absolute; top: 0; left: 0; right: 0; border-top: 2px solid var(--line-strong); }
-.branch:first-child::before { left: 50%; }
-.branch:last-child::before { right: 50%; }
-.branch::after { content: ""; position: absolute; top: 0; left: 50%; width: 2px; height: 30px; margin-left: -1px; background: var(--line-strong); }
-.blabel { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); z-index: 1; padding: 1px 7px; background: var(--flow-bg); font: 600 10.5px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.mm { width: 100%; }
+.mm svg { display: block; margin: 0 auto; height: auto; }
+.mm-dark { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .mm-light { display: none; }
+  :root:not([data-theme="light"]) .mm-dark { display: block; }
+}
+:root[data-theme="dark"] .mm-light { display: none; }
+:root[data-theme="dark"] .mm-dark { display: block; }
 .flowfig figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 24px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
 .flowkey { display: flex; flex-wrap: wrap; gap: 16px; }
 .keyitem { display: flex; align-items: center; gap: 7px; font-size: 12.5px; }
-.node.mini { padding: 0; width: 18px; min-width: 0; height: 12px; border-radius: 3px; }
+.keybox { flex: none; width: 18px; height: 12px; border-radius: 3px; border: 1.5px solid var(--accent); background: var(--bg); }
+.keybox.k-new { background: var(--accent-wash); }
+.keybox.k-removed { border: 1.5px dashed var(--line-strong); }
 
 /* what it looks like */
 .figures { display: flex; flex-direction: column; gap: 28px; }
@@ -148,3 +160,11 @@ ul.plain li { padding-left: 16px; border-left: 2px solid var(--line-strong); max
   .block > *, .who li, .term, .screen, .message, .tablecard, .ver, .since, .flowfig { break-inside: avoid; }
   h2, h3 { break-after: avoid; }
 }
+
+/* the look */
+h1 { font-weight: 500; letter-spacing: -0.01em; }
+h2 { font-weight: 500; padding-top: 22px; border-top: 1px solid var(--ink); display: flex; flex-direction: column; gap: 10px; }
+h2 .num { margin: 0; }
+.since h2 { padding-top: 0; border-top: 0; flex-direction: row; }
+.lede { font-family: var(--font-display); font-size: 21px; line-height: 1.45; color: var(--ink); }
+.who li { font-size: 16.5px; }

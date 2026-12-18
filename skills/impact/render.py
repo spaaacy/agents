@@ -4,19 +4,23 @@
     python3 ~/.agents/skills/impact/render.py <record folder> [--no-pdf]
 
 The agent writes only the words and facts (`record.json`, its shape is in record.md beside this file);
-this script owns how they look, so every impact reads the same whoever wrote it. It writes, in the
-record's folder:
+this script and page.css own how they look, so every impact reads the same whoever wrote it. It writes,
+in the record's folder:
 
-- `impact.html`: the page, self-contained (screenshots inlined), in the viewer's light or dark theme.
+- `impact.html`: the page, self-contained (screenshots and the flowchart inlined, no script), in the
+  viewer's light or dark theme.
 - `<KEY>-impact-v<n>.pdf`: the same page in dark, one tall page, for the ticket and the PR.
 - `versions/v<n>.json`: the record as it stood at that version, so every version stays readable.
 
-A record it cannot draw is refused with every problem listed, never drawn half right.
+The flowchart is Mermaid, drawn to a picture here (headless Chrome running a pinned Mermaid, kept under
+~/.agents/state/impact/vendor after one download), so the page carries no script and the PDF needs no
+network. A record it cannot draw is refused with every problem listed, never drawn half right.
 """
 from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import html
 import json
 import re
@@ -24,29 +28,37 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from datetime import date
 from pathlib import Path
+from typing import Callable
 
 HERE = Path(__file__).resolve().parent
-TEMPLATES = HERE / "templates"
-TEMPLATE = "ledger"
+STYLE = HERE / "page.css"
 PAGE_WIDTH = 1280  # CSS pixels: the PDF page is as wide as the page is drawn
 MAX_PAGE_HEIGHT = 18000  # a PDF page tops out near 200 inches; a taller record is cut into pages
-MAX_FLOW_BREADTH = 4  # paths drawn side by side; more than this runs off the PDF page
 CHROME_CANDIDATES = (
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
     "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
 )
+# Pinned, and checked against its checksum every time it is used: it runs with access to local files.
+MERMAID_VERSION = "12.4.1"
+MERMAID_URL = f"https://cdnjs.cloudflare.com/ajax/libs/mermaid/{MERMAID_VERSION}/mermaid.min.js"
+MERMAID_SHA256 = "9b5293fd4b93ee841010d1089147c585d2a29a7f9605070d2a0d8d3c32f90820"
+VENDOR = Path.home() / ".agents" / "state" / "impact" / "vendor"
 REPO_NAMES = {"envoyai-backend": "backend", "envoyai-web": "web", "envoyai-chrome-plugin": "extension",
               "envoyai-chat-ui": "chat-ui"}
 PR_STATES = ("draft", "open", "merged", "closed")
 MARKS = ("new", "changed")
-FLOW_KINDS = ("start", "step", "check", "outcome")
 FLOW_STATES = ("new", "changed", "removed")
+FLOW_SIDES = ("after", "before")
+THEMES = ("light", "dark")
 DIFF_KINDS = ("Added", "Changed", "Dropped")
 TABLE_STATES = ("new", "existing", "dropped")
 COLUMN_STATES = ("new", "existing", "removed")
+
+Draw = Callable[[dict[str, str]], dict[str, str]]
 
 
 class RecordError(ValueError):
@@ -54,6 +66,34 @@ class RecordError(ValueError):
 
 
 # --------------------------------------------------------------------------- reading the record
+
+
+def flow_problems(where: str, source: object) -> list[str]:
+    """What stops a flowchart being drawn in the page's one look. Mermaid's own grammar is checked when it is drawn."""
+    if not isinstance(source, str) or not source.strip():
+        return [f"{where}: a flow is Mermaid text starting `flowchart TD`"]
+    lines = [line.strip() for line in source.splitlines() if line.strip() and not line.strip().startswith("%% ")]
+    problems = []
+    if not lines or not re.fullmatch(r"(flowchart|graph)\s+(TD|TB);?", lines[0]):
+        problems.append(f"{where}: starts with `flowchart TD` (top down), got {lines[0] if lines else 'nothing'!r}")
+    if "%%{" in source:
+        problems.append(f"{where}: no `%%{{init}}%%` directive: the look belongs to page.css")
+    for line in lines[1:]:
+        if re.match(r"(classDef|style|linkStyle|click)\b", line):
+            problems.append(f"{where}: no `{line.split()[0]}` line: mark a step with :::new, :::changed or :::removed and "
+                            "leave the look to page.css")
+    for name in flow_classes(source) - set(FLOW_STATES):
+        problems.append(f"{where}: `{name}` is not a step mark (:::new, :::changed, :::removed)")
+    return problems
+
+
+def flow_classes(source: str) -> set[str]:
+    found = set(re.findall(r":::\s*([\w-]+)", source))
+    for line in source.splitlines():
+        match = re.match(r"\s*class\s+\S+\s+([\w-]+);?\s*$", line)
+        if match:
+            found.add(match.group(1))
+    return found
 
 
 def check(record: dict, folder: Path) -> None:
@@ -106,37 +146,10 @@ def check(record: dict, folder: Path) -> None:
         if need(f"changes[{i}]", change, "who", "text"):
             marked(f"changes[{i}]", change)
 
-    def flow(where: str, items: object) -> None:
-        if not isinstance(items, list) or not items:
-            problems.append(f"{where}: a flow is a list of at least one step")
-            return
-        for i, item in enumerate(items):
-            here = f"{where}[{i}]"
-            if not need(here, item, "kind", "text"):
-                continue
-            one_of(f"{here}.kind", item["kind"], FLOW_KINDS, optional=False)
-            one_of(f"{here}.state", item.get("state"), FLOW_STATES)
-            branches = item.get("branches")
-            if item["kind"] == "check":
-                if not isinstance(branches, list) or len(branches) < 2:
-                    problems.append(f"{here}: a check has two or more branches")
-                    continue
-                for j, branch in enumerate(branches):
-                    if need(f"{here}.branches[{j}]", branch, "label", "steps"):
-                        flow(f"{here}.branches[{j}].steps", branch["steps"])
-            elif branches:
-                problems.append(f"{here}: only a check has branches")
-
-    if record.get("flow") is not None:
-        if need("flow", record["flow"], "caption", "after"):
-            for side in ("after", "before"):
-                steps = record["flow"].get(side)
-                if steps is None and side == "before":
-                    continue
-                flow(f"flow.{side}", steps)
-                if isinstance(steps, list) and breadth(steps) > MAX_FLOW_BREADTH:
-                    problems.append(f"flow.{side}: {breadth(steps)} paths side by side is too wide to draw "
-                                    f"(at most {MAX_FLOW_BREADTH}): show the part that changed, or merge outcomes")
+    if record.get("flow") is not None and need("flow", record["flow"], "caption", "after"):
+        problems += flow_problems("flow.after", record["flow"]["after"])
+        if record["flow"].get("before") is not None:
+            problems += flow_problems("flow.before", record["flow"]["before"])
 
     for i, screen in enumerate(record.get("screens") or []):
         if need(f"screens[{i}]", screen, "label", "after"):
@@ -162,16 +175,6 @@ def check(record: dict, folder: Path) -> None:
                         problems.append(f"{here}: a new column says what it holds")
     if problems:
         raise RecordError("record.json cannot be drawn:\n- " + "\n- ".join(problems))
-
-
-def breadth(steps: object) -> int:
-    """How many paths a flow draws side by side at its widest."""
-    widest = 1
-    for item in steps if isinstance(steps, list) else []:
-        branches = item.get("branches") if isinstance(item, dict) else None
-        if isinstance(branches, list) and branches:
-            widest = max(widest, sum(breadth(b.get("steps")) if isinstance(b, dict) else 1 for b in branches))
-    return widest
 
 
 # --------------------------------------------------------------------------- words
@@ -200,12 +203,106 @@ def data_uri(path: Path) -> str:
     return f"data:{kind};base64,{base64.b64encode(path.read_bytes()).decode()}"
 
 
+# --------------------------------------------------------------------------- the flowchart
+
+
+def palettes(css: str) -> dict[str, dict[str, str]]:
+    """The page's colours and fonts, read from page.css so the flowchart can never drift from the page."""
+    def tokens(block: str) -> dict[str, str]:
+        return {name: value.strip() for name, value in re.findall(r"--([\w-]+):\s*([^;]+);", block)}
+
+    light = tokens(css.split(":root {", 1)[1].split("}", 1)[0])
+    dark = tokens(re.search(r':root\[data-theme="dark"\]\s*\{(.*?)\}', css, re.S).group(1))
+    return {"light": light, "dark": {**light, **dark}}
+
+
+def flow_source(source: str, colours: dict[str, str]) -> str:
+    """The record's flowchart plus how its three step marks look, in one palette."""
+    return (source.rstrip() + "\n"
+            f"classDef new fill:{colours['accent-wash']},stroke:{colours['accent']},stroke-width:2px;\n"
+            f"classDef changed fill:{colours['bg']},stroke:{colours['accent']},stroke-width:2px;\n"
+            f"classDef removed fill:{colours['surface']},stroke:{colours['line-strong']},stroke-dasharray:5 4,"
+            f"color:{colours['muted']};\n")
+
+
+def mermaid_library(fetch: Callable[[str], bytes] | None = None) -> Path:
+    """The pinned Mermaid build, downloaded once and kept; refused when it is not the file that was pinned."""
+    path = VENDOR / f"mermaid-{MERMAID_VERSION}.min.js"
+    if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == MERMAID_SHA256:
+        return path
+    try:
+        data = (fetch or (lambda url: urllib.request.urlopen(url, timeout=60).read()))(MERMAID_URL)
+    except OSError as error:
+        raise RecordError(f"the flowchart needs Mermaid {MERMAID_VERSION}, downloaded once from {MERMAID_URL} and kept at "
+                          f"{path}; the download failed: {error}") from None
+    if hashlib.sha256(data).hexdigest() != MERMAID_SHA256:
+        raise RecordError(f"{MERMAID_URL} is not the file this script pinned (checksum differs): not using it")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+DRAW_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>
+<script src="LIBRARY"></script>
+<script>
+const jobs = JOBS;
+(async () => {
+  const out = {};
+  for (const theme of Object.keys(jobs)) {
+    mermaid.initialize(Object.assign({ startOnLoad: false, securityLevel: "strict", theme: "base", look: "classic" }, jobs[theme].config));
+    for (const [id, source] of Object.entries(jobs[theme].flows)) {
+      out[id] = await mermaid.render("mm-" + id, source).then((r) => ({ svg: r.svg }), (e) => ({ error: String(e.message || e) }));
+    }
+  }
+  const pre = document.createElement("pre");
+  pre.id = "drawn";
+  pre.textContent = btoa(unescape(encodeURIComponent(JSON.stringify(out))));
+  document.body.appendChild(pre);
+})();
+</script></body></html>
+"""
+
+
+def draw_flows(flows: dict[str, str], run=subprocess.run) -> dict[str, str]:
+    """Each flowchart as an SVG in each palette: {"after": source} -> {"after-light": svg, "after-dark": svg}."""
+    chrome = find_chrome()
+    if not chrome:
+        raise RecordError("no Chrome, Chromium or Edge found to draw the flowchart with")
+    colours = palettes(STYLE.read_text())
+    jobs = {}
+    for theme in THEMES:
+        tone = colours[theme]
+        jobs[theme] = {
+            "config": {"fontFamily": tone["font-body"], "themeVariables": {
+                "primaryColor": tone["bg"], "primaryTextColor": tone["ink"], "primaryBorderColor": tone["line-strong"],
+                "lineColor": tone["line-strong"], "edgeLabelBackground": tone["surface"], "fontSize": "14px"}},
+            "flows": {f"{side}-{theme}": flow_source(source, tone) for side, source in flows.items()},
+        }
+    page = (DRAW_PAGE.replace("LIBRARY", mermaid_library().as_uri())
+            .replace("JOBS", json.dumps(jobs).replace("</", "<\\/")))
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "flows.html"
+        source.write_text(page)
+        done = run([chrome, "--headless=new", "--disable-gpu", "--virtual-time-budget=30000",
+                    f"--user-data-dir={tmp}/profile", "--dump-dom", source.as_uri()],
+                   check=True, capture_output=True, text=True, timeout=180)
+    found = re.search(r'<pre id="drawn">([^<]+)</pre>', done.stdout)
+    if not found:
+        raise RecordError("Mermaid drew nothing (Chrome returned no flowchart)")
+    drawn = json.loads(base64.b64decode(found.group(1)))
+    problems = [f"flow.{name.rsplit('-', 1)[0]} is not a flowchart Mermaid can draw: {' '.join(result['error'].split())[:400]}"
+                for name, result in drawn.items() if "error" in result and name.endswith("-light")]
+    if problems:
+        raise RecordError("record.json cannot be drawn:\n- " + "\n- ".join(problems))
+    return {name: result["svg"] for name, result in drawn.items() if "svg" in result}
+
+
 # --------------------------------------------------------------------------- the page
 
 
 class Page:
-    def __init__(self, record: dict, folder: Path):
-        self.record, self.folder = record, folder
+    def __init__(self, record: dict, folder: Path, flows: dict[str, str] | None = None):
+        self.record, self.folder, self.flows = record, folder, flows or {}
         self.latest = len(record["versions"])
         self.sections = 0
 
@@ -282,48 +379,26 @@ class Page:
 
     # ----- how it works
 
-    def steps(self, items: list[dict]) -> str:
-        out = []
-        for i, item in enumerate(items):
-            if i:
-                out.append('<div class="arrow"></div>')
-            state = item.get("state")
-            tag = f'<span class="tag">{esc(state)}</span>' if state else ""
-            note = f'<small>{inline(item["note"])}</small>' if item.get("note") else ""
-            out.append(f'<div class="node node-{esc(item["kind"])}{" st-" + esc(state) if state else ""}">'
-                       f'{tag}<span class="ntext">{inline(item["text"])}</span>{note}</div>')
-            if item["kind"] == "check":
-                branches = "".join(f'<div class="branch"><span class="blabel">{esc(b["label"])}</span>'
-                                   f'{self.steps(b["steps"])}</div>' for b in item["branches"])
-                out.append(f'<div class="stem"></div><div class="branches">{branches}</div>')
-        return "".join(out)
-
-    def flow(self) -> str:
+    def flow(self, for_print: bool) -> str:
         flow = self.record.get("flow")
         if not flow:
             return ""
+        sides = [side for side in ("before", "after") if flow.get(side)]
         cols = ""
-        if flow.get("before"):
-            cols += f'<div class="flowcol"><p class="flowcap">Before</p><div class="flow">{self.steps(flow["before"])}</div></div>'
-        cap = '<p class="flowcap">After</p>' if flow.get("before") else ""
-        cols += f'<div class="flowcol">{cap}<div class="flow">{self.steps(flow["after"])}</div></div>'
-        states = {s for s in self._states(flow["after"]) | self._states(flow.get("before") or [])}
-        key = "".join(f'<span class="keyitem"><span class="node st-{s} mini"></span>{label}</span>'
-                      for s, label in (("new", "new step"), ("changed", "changed step"), ("removed", "step removed"))
-                      if s in states)
+        for side in sides:
+            # The PDF is always dark, so it carries only that drawing; the page carries both and shows one.
+            drawn = "".join(f'<div class="mm mm-{theme}">{self.flows[f"{side}-{theme}"]}</div>'
+                            for theme in (("dark",) if for_print else THEMES))
+            cap = f'<p class="flowcap">{side.title()}</p>' if len(sides) > 1 else ""
+            cols += f'<div class="flowcol">{cap}{drawn}</div>'
+        used = set().union(*(flow_classes(flow[side]) for side in sides))
+        key = "".join(f'<span class="keyitem"><span class="keybox k-{state}"></span>{label}</span>'
+                      for state, label in (("new", "new step"), ("changed", "changed step"), ("removed", "step removed"))
+                      if state in used)
         return (f'<section class="block" id="flow">{self.heading("How it works")}'
-                f'<figure class="flowfig"><div class="flows{" two" if flow.get("before") else ""}">{cols}</div>'
-                f'<figcaption>{inline(flow["caption"])}{f"<span class=flowkey>{key}</span>" if key else ""}</figcaption>'
-                "</figure></section>")
-
-    def _states(self, items: list[dict]) -> set[str]:
-        found: set[str] = set()
-        for item in items:
-            if item.get("state"):
-                found.add(item["state"])
-            for branch in item.get("branches") or []:
-                found |= self._states(branch["steps"])
-        return found
+                f'<figure class="flowfig"><div class="flows">{cols}</div>'
+                f'<figcaption><span>{inline(flow["caption"])}</span>{f"<span class=flowkey>{key}</span>" if key else ""}'
+                "</figcaption></figure></section>")
 
     # ----- what it looks like
 
@@ -409,27 +484,27 @@ class Page:
         return (f'<section class="block" id="history">{self.heading("Version history")}'
                 f'<ol class="versions">{rows}</ol></section>')
 
-    def html(self, template: str, *, for_print: bool = False) -> str:
-        css = (TEMPLATES / "base.css").read_text() + "\n" + (TEMPLATES / f"{template}.css").read_text()
+    def html(self, *, for_print: bool = False) -> str:
         record = self.record
-        body = (self.header() + self.since() + self.changes() + self.flow() + self.screens() + self.database()
+        self.sections = 0
+        body = (self.header() + self.since() + self.changes() + self.flow(for_print) + self.screens() + self.database()
                 + self.not_shown() + self.history())
         prs = ", ".join(f'{REPO_NAMES.get(p["repo"], p["repo"])} #{p["number"]}' for p in record["prs"])
         extra = PRINT_HEAD.replace("WIDTH", str(PAGE_WIDTH)).replace("MAXH", str(MAX_PAGE_HEIGHT)) if for_print else ""
         theme = ' data-theme="dark"' if for_print else ""
         return ("<!DOCTYPE html>\n"
-                f'<html lang="en" data-template="{esc(template)}"{theme}>\n<head>\n<meta charset="utf-8">\n'
+                f'<html lang="en"{theme}>\n<head>\n<meta charset="utf-8">\n'
                 '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
                 f'<title>{esc(record["key"])} impact</title>\n'
                 f'<meta name="claude:search" content="Impact record for {esc(record["key"])} ({esc(prs)}): what the change '
                 'delivers for carriers, reps and admins, how it works, screenshots, database changes and every version.">\n'
-                f"<style>\n{css}\n</style>\n{extra}</head>\n<body>\n<main class=\"impact\">{body}"
+                f"<style>\n{STYLE.read_text()}\n</style>\n{extra}</head>\n<body>\n<main class=\"impact\">{body}"
                 f'<footer class="foot">Impact record {esc(record["key"])} · v{self.latest} · screenshots use example data</footer>'
                 "</main>\n</body>\n</html>\n")
 
 
 # One tall PDF page, as wide as the page is drawn and exactly as long as it is; a record too long for one
-# PDF page falls back to fixed pages, where base.css keeps cards, figures and rows from being cut in two.
+# PDF page falls back to fixed pages, where page.css keeps cards, figures and rows from being cut in two.
 PRINT_HEAD = """<style>html,body{-webkit-print-color-adjust:exact;print-color-adjust:exact}</style>
 <script>
 addEventListener("load", () => {
@@ -464,7 +539,7 @@ def write_pdf(page_html: str, out: Path, run=subprocess.run) -> None:
         raise RecordError(f"Chrome wrote no PDF to {out}")
 
 
-def render(folder: Path, *, template: str = TEMPLATE, pdf: bool = True) -> dict[str, Path]:
+def render(folder: Path, *, pdf: bool = True, draw: Draw = draw_flows) -> dict[str, Path]:
     source = folder / "record.json"
     try:
         record = json.loads(source.read_text())
@@ -473,16 +548,18 @@ def render(folder: Path, *, template: str = TEMPLATE, pdf: bool = True) -> dict[
     except ValueError as error:
         raise RecordError(f"{source} is not valid JSON: {error}") from None
     check(record, folder)
-    page = Page(record, folder)
+    flow = record.get("flow") or {}
+    flows = draw({side: flow[side] for side in FLOW_SIDES if flow.get(side)}) if flow else {}
+    page = Page(record, folder, flows)
     written = {"page": folder / "impact.html"}
-    written["page"].write_text(page.html(template))
+    written["page"].write_text(page.html())
     snapshot = folder / "versions" / f"v{page.latest}.json"
     snapshot.parent.mkdir(exist_ok=True)
     snapshot.write_text(json.dumps(record, indent=2) + "\n")
     written["snapshot"] = snapshot
     if pdf:
         written["pdf"] = folder / f'{re.sub(r"[^A-Za-z0-9._-]+", "-", record["key"])}-impact-v{page.latest}.pdf'
-        write_pdf(Page(record, folder).html(template, for_print=True), written["pdf"])
+        write_pdf(page.html(for_print=True), written["pdf"])
     return written
 
 
@@ -490,12 +567,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Draw an impact record: the page and its dark PDF.")
     parser.add_argument("folder", type=Path, help="the record's folder (holds record.json and its screenshots)")
     parser.add_argument("--no-pdf", action="store_true", help="write the page only")
-    parser.add_argument("--template", default=TEMPLATE, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
-        written = render(args.folder.expanduser(), template=args.template, pdf=not args.no_pdf)
+        written = render(args.folder.expanduser(), pdf=not args.no_pdf)
     except RecordError as error:
         print(error, file=sys.stderr)
+        return 2
+    except subprocess.SubprocessError as error:
+        print(f"Chrome failed while drawing the record: {error}", file=sys.stderr)
         return 2
     for name, path in written.items():
         print(f"{name}: {path}")

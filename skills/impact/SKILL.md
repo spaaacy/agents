@@ -52,11 +52,21 @@ Rules:
 
 ## How it works (the flowchart)
 
-A flowchart of the design the PR changes, for a reader who will never open the code: what sets it off, what is checked, what happens on each path. Draw it when the PR adds or changes a decision or a sequence (who is told what and when, what the agent does on a kind of message, what happens when a step fails). Leave it out when there is no flow to show: new copy, a new column, a speed-up, a refactor.
+A flowchart of the design the PR changes, for a reader who will never open the code: what sets it off, what is checked, what happens on each path. It is a Mermaid diagram that reads top down (`flowchart TD`), written as text in the record and drawn by `render.py`. Draw it when the PR adds or changes a decision or a sequence (who is told what and when, what the agent does on a kind of message, what happens when a step fails). Leave it out when there is no flow to show: new copy, a new column, a speed-up, a refactor.
 
-- Product words only, as in the bullets: no file, function, table, queue, task or tool names. "Ellie holds the offer for the team", never the method that does it.
-- Each step says what happens or what is asked, in under about ten words. A `check` is a question a person could answer ("Did we already quote this carrier?"), and each branch is labelled with its answer.
-- Mark what the PR does to each step against the product today: `new`, `changed`, `removed`; unmarked steps already work this way and are there for context. Keep only the context a reader needs to place the change: about twelve steps, at most four paths side by side.
+```
+flowchart TD
+  need("Something needs a rep") --> write["Envoy writes the notification"]
+  write --> has{"Does the rep have a browser with alerts on?"}:::new
+  has -->|No| bell("Bell only")
+  has -->|Yes| push["Envoy sends it to the browser's push service"]:::new
+  push --> popup("The browser shows the pop-up"):::new
+```
+
+- Product words only, as in the bullets: no file, function, table, queue, task or tool names, in a label or a step's id. "Ellie holds the offer for the team", never the method that does it.
+- One shape per kind of step, every label in double quotes: a rounded box `("…")` for what sets the flow off and for where a path ends, a box `["…"]` for something that happens, a diamond `{"…"}` for a check, written as a question a person could answer, with each way out labelled by its answer (`-->|Yes|`). Each label is under about ten words.
+- Mark what the PR does to each step against the product today: `:::new`, `:::changed`, `:::removed`. Unmarked steps already work this way and are there for context; keep only as many as a reader needs to place the change, about twelve steps in all.
+- Never set colours, fonts or direction: no `classDef`, `style`, `linkStyle`, `click` or `%%{init}%%` line, and nothing but `flowchart TD` on the first line. The renderer refuses them, so every record's flowchart looks the same.
 - Add the flow as it was (`before`) only when the PR replaces a path, and only as much of it as the comparison needs.
 - The caption is one sentence saying what the picture shows.
 
@@ -86,7 +96,7 @@ Only backend PRs carry migrations; for a ticket, draw each of its backend PRs. N
 
 ## The record and its versions
 
-The record is `~/.agents/state/impact/<key>/record.json`, in the shape `record.md` (beside this file) gives. It is the only thing written by hand: the layout, the colours and the PDF belong to `render.py`, so every record looks the same. Never write or edit the page's HTML or CSS.
+The record is `~/.agents/state/impact/<key>/record.json`, in the shape `record.md` (beside this file) gives. It is the only thing written by hand: the layout, the colours, the flowchart's drawing and the PDF belong to `render.py` and `page.css`, so every record looks the same. Never write or edit the page's HTML or CSS.
 
 - No record yet: write it whole as version 1. Its trigger says why it exists: "Pull request opened" from `/pickup`, else what was asked ("Written for review").
 - A record exists: work out the words, flow, screens and database again from the code, then compare with the record, part by part. Nothing a person would notice differs: change nothing and draw nothing; say "unchanged at v<n>". Otherwise edit the record to the current picture and add one version:
@@ -145,7 +155,7 @@ pdf: <path> · on the ticket: <comment url> · linked from #<pr>[, #<pr>] | not 
 
 `text` mode gives the summary and bullets only. Called from `/pickup`, `/address-review` or `/fix`, the report is the `record:` line alone, folded into that skill's own report.
 
-Without Chrome (the PDF cannot be drawn) or without an Artifact tool: say which part was skipped; the record and whatever could be drawn are still written. The database as a text diagram, for chat or a question's preview:
+Without Chrome nothing can be drawn (it draws the flowchart and prints the PDF): the record is still written, and the report says so. Without an Artifact tool, only his private page is skipped. The first flowchart on a machine downloads Mermaid once, then needs no network. The database as a text diagram, for chat or a question's preview:
 
 ```
 offer  (existing table, +2 columns)

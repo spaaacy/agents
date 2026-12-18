@@ -4,7 +4,7 @@ One folder per record, `~/.agents/state/impact/<key>/`, where `<key>` is the tic
 
 - `record.json`: the words and facts, in the shape below. This is the only file an agent writes by hand.
 - `shots/`: the screenshots the record names.
-- `impact.html`, `<key>-impact-v<n>.pdf`, `versions/v<n>.json`: written by `render.py`. Never edit them.
+- `impact.html`, `<key>-impact-v<n>.pdf`, `versions/v<n>.json`: written by `render.py`, in the one look `page.css` gives every record. Never edit them.
 
 `python3 ~/.agents/skills/impact/render.py ~/.agents/state/impact/<key>` draws it. A record it cannot draw is refused with every problem listed: fix the record, never the page.
 
@@ -31,15 +31,8 @@ One folder per record, `~/.agents/state/impact/<key>/`, where `<key>` is the tic
   "shipping": "Open, draft or merged; what must deploy or merge first.",
   "flow": {
     "caption": "One sentence saying what the picture shows.",
-    "before": [],
-    "after": [
-      {"kind": "start", "text": "Something needs a rep", "note": "an escalation, a held offer"},
-      {"kind": "step", "text": "Envoy writes the notification"},
-      {"kind": "check", "text": "Does the rep have a browser with alerts on?", "state": "new", "branches": [
-        {"label": "No", "steps": [{"kind": "outcome", "text": "Bell only"}]},
-        {"label": "Yes", "steps": [{"kind": "outcome", "text": "The browser shows the pop-up", "state": "new"}]}
-      ]}
-    ]
+    "before": null,
+    "after": "flowchart TD\n  need(\"Something needs a rep\") --> has{\"Does the rep have a browser with alerts on?\"}:::new\n  has -->|No| bell(\"Bell only\")\n  has -->|Yes| popup(\"The browser shows the pop-up\"):::new\n"
   },
   "screens": [
     {"label": "Profile › Notifications, desktop alerts", "before": "shots/1-alerts-before.png",
@@ -74,7 +67,7 @@ One folder per record, `~/.agents/state/impact/<key>/`, where `<key>` is the tic
 - Text may use three marks and nothing else: `` `code` `` (only for a table or column name), `[a link](https://…)`, and `==words==` around the words a version changed.
 - `versions` are numbered 1, 2, 3 in order; `date` is `YYYY-MM-DD`; every version after the first lists its `changes`, each `Added`, `Changed` or `Dropped`.
 - A line, screenshot or message a later version added or reworded carries `since` (that version's number) and `mark` (`new` or `changed`). The page marks only what the newest version touched, so older marks need no clearing: leave them.
-- `flow` steps: `start` (what sets it off), `step`, `check` (a question, with two or more `branches`, each a `label` and its own `steps`), `outcome` (where a path ends). `state` (`new`, `changed`, `removed`) says what the pull request does to that step compared with the product today; it is not a version mark. At most 4 paths side by side. `before` is given only when the change replaces a path, and holds just enough of the old flow to compare.
+- `flow.after` is a Mermaid flowchart as text, top down: its first line is `flowchart TD`. Steps are marked with `:::new`, `:::changed` or `:::removed` (what the pull request does to that step compared with the product today; not a version mark). No `classDef`, `style`, `linkStyle`, `click` or `%%{init}%%` lines: the colours and fonts are page.css's, and the renderer adds them. `flow.before` is the same, given only when the change replaces a path. Text Mermaid cannot read is refused with Mermaid's own message.
 - Two keys are bookkeeping, filled in after a version is handed over: `versions[].pdf` (the posted PDF's link, which later versions' history links back to) and a top-level `artifact` (`slug`, `url`: Aakif's private page, updated in place).
 - `screens[].before` is left out for a screen that did not exist. Files are named relative to the record's folder.
 - `database.tables[].state`: `new`, `existing` or `dropped`; a column's: `new`, `existing` or `removed`. A new column says what it `holds`. An existing table lists its id, the new columns and the columns they sit beside, with the rest counted in `other_columns`.
