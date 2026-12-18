@@ -2,6 +2,7 @@ import importlib.util
 import json
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -121,6 +122,57 @@ class Repo(unittest.TestCase):
         self.assertIn(GOLDEN, self.commit())
         self.answer("Approve")
         self.assertIsNone(self.commit())
+
+    def second_change(self):
+        self.git("add", ".")
+        self.git("commit", "-qm", "step 1")
+        self.golden.write_text(self.golden.read_text() + "- A number repeated from our posting is not an offer.\n")
+
+    def test_approvals_do_not_pile_up(self):
+        """Three yeses before one commit are one approval: the change after it still has to be asked."""
+        self.change_golden("proposing")
+        for _ in range(3):
+            self.answer("Approve")
+        self.assertIsNone(self.commit())
+        self.second_change()
+        self.assertIn(GOLDEN, self.commit())
+
+    def test_an_unused_approval_lapses_after_a_day(self):
+        self.change_golden("proposing")
+        self.answer("Approve")
+        late = time.time() + guard.APPROVAL_FOR + 60
+        with mock.patch.object(guard.time, "time", return_value=late):
+            self.assertIn(GOLDEN, self.commit())
+
+    def test_an_approval_still_counts_later_the_same_day(self):
+        self.change_golden("proposing")
+        self.answer("Approve")
+        with mock.patch.object(guard.time, "time", return_value=time.time() + guard.APPROVAL_FOR - 3600):
+            self.assertIsNone(self.commit())
+
+    def test_a_used_approval_outlives_the_day(self):
+        """The day is for using an approval; the change it was used on stays approved."""
+        self.change_golden("proposing")
+        self.answer("Approve")
+        self.assertIsNone(self.commit())
+        with mock.patch.object(guard.time, "time", return_value=time.time() + 30 * guard.APPROVAL_FOR):
+            self.assertIsNone(self.commit())
+            self.assertIsNone(self.push())
+
+    def test_an_old_pile_of_approvals_lets_nothing_through(self):
+        """Files written before 2026-12-18 hold a count of unused approvals, however old."""
+        self.change_golden("proposing")
+        old = {"at": time.time() - 3 * 24 * 3600, "via": "AskUserQuestion", "session": "s"}
+        guard.save("envoyai-backend", BRANCH, {"tokens": 11, "approved": [], "granted": [dict(old) for _ in range(11)]})
+        self.assertIn(GOLDEN, self.commit())
+
+    def test_a_pile_with_a_fresh_approval_covers_one_change(self):
+        self.change_golden("proposing")
+        fresh = {"at": time.time() - 3600, "via": "AskUserQuestion", "session": "s"}
+        guard.save("envoyai-backend", BRANCH, {"tokens": 6, "approved": [], "granted": [dict(fresh) for _ in range(6)]})
+        self.assertIsNone(self.commit())
+        self.second_change()
+        self.assertIn(GOLDEN, self.commit())
 
     def test_a_no_records_nothing(self):
         self.change_golden("proposing")

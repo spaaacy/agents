@@ -25,6 +25,9 @@ One script, three entry points, the shape of schema-guard.py (whose helpers it r
 An approval covers one prompt change: the next commit or push whose golden change is new takes it, and
 the change it took stays approved (a rebase keeps it: the fingerprint is the branch's own changed lines,
 not where they sit). A later change to the prompt on the same branch is a new change and needs its own.
+An approval nobody has used is good for a day, and a branch holds one at a time: a second yes before the
+first is used replaces it. Counted without a limit, approvals piled up (2026-12-18: 45 unused across 12
+branches, from questions asked per step), and each one would have let a later change through unasked.
 Anything it cannot read is let through, as schema-guard does.
 """
 from __future__ import annotations
@@ -42,6 +45,7 @@ GOLDENS = "tests/suite/prompts/golden"
 STATE = Path(os.environ.get("PROMPT_GUARD_STATE", Path.home() / ".agents/state/prompt-approvals"))
 PENDING = STATE / "pending.json"
 PENDING_FOR = 24 * 3600
+APPROVAL_FOR = 24 * 3600  # how long an approval nobody has used still counts
 FOLDER = "prompt-approvals"
 
 _spec = importlib.util.spec_from_file_location("schema_guard", Path(__file__).resolve().parent / "schema-guard.py")
@@ -111,9 +115,24 @@ def save(repo: str, branch: str, data: dict) -> None:
 
 def grant(repo: str, branch: str, via: str, session: str | None) -> None:
     data = load(repo, branch)
-    data["tokens"] += 1
+    data["tokens"] = 1  # one unused approval at a time, never a pile
     data["granted"].append({"at": time.time(), "via": via, "session": session})
     save(repo, branch, data)
+
+
+def unused(data: dict) -> bool:
+    """True while the branch holds an approval nobody has used: its newest one, for a day after he gave it.
+
+    Files from before 2026-12-18 can hold a count above one; they are read the same way, so an old pile
+    counts for nothing and a pile whose newest approval is under a day old counts once.
+    """
+    if data["tokens"] < 1 or not data["granted"]:
+        return False
+    try:
+        given = float(data["granted"][-1].get("at") or 0)
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return time.time() - given <= APPROVAL_FOR
 
 
 def take(repo: str, branch: str, fingerprint: str, files: list[str]) -> bool:
@@ -121,9 +140,9 @@ def take(repo: str, branch: str, fingerprint: str, files: list[str]) -> bool:
     data = load(repo, branch)
     if any(item.get("fingerprint") == fingerprint for item in data["approved"]):
         return True
-    if data["tokens"] < 1:
+    if not unused(data):
         return False
-    data["tokens"] -= 1
+    data["tokens"] = 0
     data["approved"].append({"fingerprint": fingerprint, "files": files, "at": time.time()})
     try:
         save(repo, branch, data)
@@ -155,8 +174,10 @@ def refuse(repo: str, branch: str, files: list[str], cwd: str | None) -> int:
         "`results:` section with the measured before and after (target scenarios, guards and neighbours, with "
         "trial counts) and the steps tried and dropped (in request_user_input, whose options have no preview, "
         "all of that goes at the end of the question text), and one that leaves the prompt as it is. An "
-        "approval without `results:` is not recorded. One approval covers one change: retry once he has "
-        "approved. If the golden change came from development rather than this branch, run "
+        "approval without `results:` is not recorded. One approval covers one change, lapses if it is not "
+        "used within a day, and a second one before the first is used replaces it: commit the change he "
+        "approved, then ask again for the next. Retry once he has approved. If the golden change came from "
+        "development rather than this branch, run "
         "`git fetch origin development` and retry. A run with nobody to ask stops here and reports what it "
         "would change, with its results."
     )
@@ -274,7 +295,8 @@ def record_question(event: dict) -> int:
                          "measured results, not text alone. Measure the change and ask again with the numbers.")
             continue
         grant(repo, branch, str(event.get("tool_name") or "question"), event.get("session_id"))
-        notes.append(f"Recorded Aakif's approval of one prompt change on {branch}.")
+        notes.append(f"Recorded Aakif's approval of one prompt change on {branch}: it covers the next prompt "
+                     "change committed there, and lapses if none is committed within a day.")
     return sg.context("PostToolUse", " ".join(notes)) if notes else 0
 
 
