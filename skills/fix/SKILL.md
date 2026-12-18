@@ -82,7 +82,7 @@ Never merge (see the top). Never weaken a test, an eval, a baseline, a coverage 
 Per tick, one block per PR, short and plain:
 
 ```
-<repo> #<pr> <title> — <state in reader words>
+<repo> #<pr> <title>: <state in reader words>
 checks: <n> pass, <n> pending (<names>), <n> fail (<names>; mark the ones that are not required)
 did: <this tick's changes: rebased onto origin/<base> (<short sha>), <old> → <new>, conflicts and how each was resolved; fix commits; re-runs; or "nothing">
 tested: <what ran locally and the result; what was not run and why>        (only when this tick changed something)

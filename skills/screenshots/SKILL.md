@@ -83,7 +83,7 @@ Copy every PNG this PR's comment shows into `~/Downloads/pr-screenshots/<repo>-<
 ## Report
 
 ```
-#<pr> screenshots — <n> posted on <KEY> (<comment url>)
+#<pr> screenshots: <n> posted on <KEY> (<comment url>)
 - <label>: before + after | after only | not shown (<why>)
 body: Screenshots section added | updated | "No visible change."
 downloads: ~/Downloads/pr-screenshots/<repo>-<pr>/ (<n> files)

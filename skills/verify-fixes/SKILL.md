@@ -102,23 +102,23 @@ Per finding:
    Left: <what still needs doing>            (only when something is)
 ```
 
-**Introduced by the fixes** (first pass) — Blocking / Should fix / Polish, each `path:line` — the issue, its trigger and consequence, the smallest fix, and how it was verified. "None found" is a line.
+**Introduced by the fixes** (first pass): Blocking / Should fix / Polish, each `path:line`: the issue, its trigger and consequence, the smallest fix, and how it was verified. "None found" is a line.
 
-On the closing pass, two sections take its place. **Raised** — each new finding that cleared the bar: `path:line`, the input, what breaks and for whom, the smallest fix, and the blocking sentence; "None" is a line. **Seen, not raised** — one line per category with its count, then one line per edge case: `edge: <path:line> <what> — needs <precondition>`.
+On the closing pass, two sections take its place. **Raised**: each new finding that cleared the bar: `path:line`, the input, what breaks and for whom, the smallest fix, and the blocking sentence; "None" is a line. **Seen, not raised**: one line per category with its count, then one line per edge case: `edge: <path:line> <what>, needs <precondition>`.
 
-**Tests** — what ran and the result, and which findings the added tests actually cover.
+**Tests**: what ran and the result, and which findings the added tests actually cover.
 
-**Not verified** — tests and evals not run, anything inferred rather than checked, and what changes if the inference is wrong.
+**Not verified**: tests and evals not run, anything inferred rather than checked, and what changes if the inference is wrong.
 
-**Verdict** — one line: `Ready to push` (every finding Fixed, Declined-holds, or Withdrawn, and nothing new above Polish; on the closing pass, nothing raised); `Back to /address-review: #<n>, #<m>` (the open findings and the new ones, by number); or `Rethink: <why>` (the fix round changed behavior nobody asked for, or the fix sits in the wrong place).
+**Verdict**: one line: `Ready to push` (every finding Fixed, Declined-holds, or Withdrawn, and nothing new above Polish; on the closing pass, nothing raised); `Back to /address-review: #<n>, #<m>` (the open findings and the new ones, by number); or `Rethink: <why>` (the fix round changed behavior nobody asked for, or the fix sits in the wrong place).
 
 ## Replies and next steps
 
-Every finding ends with a reply on its own thread, because the thread is where the next reader looks: the ones the fixes really fixed get closed out, the ones they did not get contested. A clean verification still needs closing comments on the fixes and a summary explicitly closing the review. Write the replies and summary, then post them; no go is needed. Closing the review means stating the verification outcome in comments, not resolving threads or submitting an approval. Never resolve a thread — that is the reviewer's call — never edit the PR body, never push.
+Every finding ends with a reply on its own thread, because the thread is where the next reader looks: the ones the fixes really fixed get closed out, the ones they did not get contested. A clean verification still needs closing comments on the fixes and a summary explicitly closing the review. Write the replies and summary, then post them; no go is needed. Closing the review means stating the verification outcome in comments, not resolving threads or submitting an approval. Never resolve a thread (that is the reviewer's call), never edit the PR body, never push.
 
-**Close-out replies** — Fixed and Declined-holds. One or two sentences in the finding's own thread, prefixed `Fixed:` with the commit, what was independently checked, and the result, or `Declined:` with the reason that survives the code. Post a verification close-out even when the author or fixing agent already explained the fix: their explanation does not confirm that the review finding was independently checked and is now closed. Avoid duplicating an equivalent verification close-out already posted for the same head; include its link in the draft instead. Withdrawn findings need no additional thread reply — the reviewer closed them.
+**Close-out replies**: Fixed and Declined-holds. One or two sentences in the finding's own thread, prefixed `Fixed:` with the commit, what was independently checked, and the result, or `Declined:` with the reason that survives the code. Post a verification close-out even when the author or fixing agent already explained the fix: their explanation does not confirm that the review finding was independently checked and is now closed. Avoid duplicating an equivalent verification close-out already posted for the same head; include its link in the draft instead. Withdrawn findings need no additional thread reply. The reviewer closed them.
 
-**Contest replies** — Not fixed, Partly fixed, Unaddressed, Declined-wrong. One to three sentences in the finding's own thread, prefixed `Not fixed:` / `Partly fixed:` / `Still open:` / `Declined, but:`, saying what still happens and where. Keeping it in the thread keeps the ask in one place for the next round. These are drafted even when the thread already claims the finding is fixed — that claim is the thing being corrected, so say so plainly and without arguing. A finding with no thread (a review-body point, a conversation comment) becomes an inline comment or a summary sentence instead.
+**Contest replies**: Not fixed, Partly fixed, Unaddressed, Declined-wrong. One to three sentences in the finding's own thread, prefixed `Not fixed:` / `Partly fixed:` / `Still open:` / `Declined, but:`, saying what still happens and where. Keeping it in the thread keeps the ask in one place for the next round. These are drafted even when the thread already claims the finding is fixed. That claim is the thing being corrected, so say so plainly and without arguing. A finding with no thread (a review-body point, a conversation comment) becomes an inline comment or a summary sentence instead.
 
 Then split on the verdict, and be explicit either way: the reader should never have to ask "so what now".
 

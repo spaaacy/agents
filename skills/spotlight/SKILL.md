@@ -42,7 +42,7 @@ For each linked worktree, record:
 
 - Absolute path, branch (or detached HEAD and SHA), and whether it belongs to the ticket. Match its branch to a resolved stack head or an exact key in the branch name; distinguish a related ticket's stack branch from a direct match. Do not infer ownership from a nearby directory name. Mark anything outside the resolved stack **OTHER TICKET / NOT THIS TICKET'S WORK**; uncertain ownership gets the same warning.
 - Uncommitted change count: `git -C <wt> status --porcelain` (include untracked files). Count status entries, not lines in a filename; `-z` is safe for parsing. For a dirty tree, also show the changed paths before asking for approval.
-- Unpushed commit count: `git -C <wt> rev-list --count '@{u}..HEAD'`. Check the tracking ref exists first; no upstream or a missing ref is **NO UPSTREAM — not verified pushed**, never zero. A detached worktree has the same protection. A failed status or commit read is unknown, never clean.
+- Unpushed commit count: `git -C <wt> rev-list --count '@{u}..HEAD'`. Check the tracking ref exists first; no upstream or a missing ref is **NO UPSTREAM, not verified pushed**, never zero. A detached worktree has the same protection. A failed status or commit read is unknown, never clean.
 
 Flag uncommitted work and unpushed commits loudly on the worktree's line. A clean tree can still hold unpushed work. Record the HEAD and status now so phase 2 can spot changes since the report.
 
@@ -72,13 +72,13 @@ Docker or postgres that would not come up, or a read that fails, is **local data
 
 ## 4. Report
 
-Answer first: `<KEY> — <n> linked worktrees, <n> this ticket's; <repo> targets <branch> (#<pr>), ...`. One line per worktree and one per main checkout, plus changed-file details where needed:
+Answer first: `<KEY>: <n> linked worktrees, <n> this ticket's; <repo> targets <branch> (#<pr>), ...`. One line per worktree and one per main checkout, plus changed-file details where needed:
 
 ```
 Worktrees
   <absolute path> | <branch>@<sha> | THIS TICKET | changes: 0 | unpushed: 0
-  <absolute path> | <branch>@<sha> | OTHER TICKET — NOT THIS TICKET'S WORK | changes: 0 | unpushed: 0
-  <absolute path> | <branch>@<sha> | OTHER TICKET | WARNING: 2 changes, 1 unpushed — KEEP unless named explicitly
+  <absolute path> | <branch>@<sha> | OTHER TICKET, NOT THIS TICKET'S WORK | changes: 0 | unpushed: 0
+  <absolute path> | <branch>@<sha> | OTHER TICKET | WARNING: 2 changes, 1 unpushed. KEEP unless named explicitly
     changed: <paths>
 Main checkouts
   <repo>: <current>@<sha> → <target>@<sha> (#<pr> or all merged / no PRs); tracked changes: <n>; <refusal if any>
@@ -157,7 +157,7 @@ Only when phase 1 found voice changes, and only once the backend checkout is on 
 
 ## 6. Final report
 
-Answer first: `<KEY> — removed <n> worktrees; moved <n> main checkouts; <n> back in worktrees; <n> refused.` Then one line per repo, including refused repos at their actual final position:
+Answer first: `<KEY>: removed <n> worktrees; moved <n> main checkouts; <n> back in worktrees; <n> refused.` Then one line per repo, including refused repos at their actual final position:
 
 ```
 <repo>: <old branch>@<sha> → <new branch>@<sha>; <lockfile notice or refusal>

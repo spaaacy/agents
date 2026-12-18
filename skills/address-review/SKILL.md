@@ -106,7 +106,7 @@ The round is not done until every required check passes on the pushed head. Requ
 - Every fix found in one pass goes out in one push, its own commit naming the check (`fix(tests): ...`), then wait again. Two failed attempts on the same check: stop on it and report what was tried. Never weaken a test, threshold or baseline to get green.
 
 ```
-#<pr> — <n> fixed · <n> declined · <n> left for you
+#<pr>: <n> fixed · <n> declined · <n> left for you
 <n>. <fixed in <sha> | declined | open>: <one line>
 tests: <what ran and the result>
 decisions I made: <technical calls and why, one line each>

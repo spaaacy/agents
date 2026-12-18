@@ -74,7 +74,7 @@ Then exactly one case per cell:
 Open with one line: `<#pr | nightly <date>>: <n> reds · <n> yours · <n> spec changes · <n> pre-existing · <n> flakes · <n> infra · <n> judge`; in PR mode add `· <n> outside the diff's reach (not measured)`, and those cells' `Base:` line says `not measured, outside the diff's reach`. Then per red, in the order a reader would fix them:
 
 ```
-<n>. <scenario>.<target> [<case> · P<k>] <suite> — <scenario title>
+<n>. <scenario>.<target> [<case> · P<k>] <suite>: <scenario title>
    Fails: <what the agent did against what the expectation wants, from the transcript>
    Base: development <x>/<N> vs branch <y>/<N> at <time>; nightly <date>: <pass | same fail | not run>; standing: <no | the reason>
    Cause: <the mechanism, one or two sentences, or "not found: <what was tried>">
@@ -127,7 +127,7 @@ decisions I made: <technical calls and why, one line each>
 not done: <skipped, blocked, or left for a ticket, and why>
 
 Standing reds proposed (added only when you name them)
-<scenario>.<target> — "<reason>"
+<scenario>.<target>: "<reason>"
 
 pushed: <branch> at <head> (<n> commits)
 Linear: <comment URL on ENG-xxxx | new ticket drafted, waiting on your approval: "<title>", assignee <name>: <text>>

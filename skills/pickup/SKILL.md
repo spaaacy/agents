@@ -7,7 +7,7 @@ Target: `$ARGUMENTS`. An issue key (`ENG-2130`), a project key (`P-ENG-69`), a p
 
 Two steps, always in order, each ending with a stop:
 
-1. **Context** (the default): read everything, lay out how it would work (for an Investigation ticket, an options page instead), change nothing — no branch, no worktree, no edits, no Linear writes, no PR.
+1. **Context** (the default): read everything, lay out how it would work (for an Investigation ticket, an options page instead), change nothing: no branch, no worktree, no edits, no Linear writes, no PR.
 2. **Work**: runs only when the user says so after step 1 ("go", "start", or this skill again with keys). If step 1 has not run in this conversation, run it first and stop there.
 
 Flow: this is the first skill in the PR lifecycle. It ends with a draft PR (a frontend one, or a backend one that changes an email, with its screenshots, through `/screenshots`); the author then runs `/review <pr>` on it, `/fix <pr>` keeps it level with `development` and its required checks green while reviewers read it, and fixes any red in its `Eval gate` the PR itself caused, their comments are worked with `/address-review <pr>` and checked with `/verify-fixes <pr>`, the user merges, and `/linear-sweep` moves the ticket once it ships. The worktree this skill creates is the one every later skill reuses, and `/cleanup` removes it once the PR has shipped.
@@ -19,9 +19,9 @@ To put the main checkouts on this ticket's stack and remove the approved worktre
 
 Linear MCP, in this order:
 
-- **Issue**: `get_issue` (description, state, assignee, labels, project, cycle, parent, sub-issues, links, attachments), then `list_comments` — read the **whole** thread. A later comment routinely narrows, widens, or withdraws the original ask, and the description is often stale. Note relations: what blocks it, what it blocks, duplicates.
-- **Project**: `get_project`, `list_issues` scoped to it, `list_milestones`, `list_documents` + `get_document`, `get_status_updates`. The issues are the work list — say which are done, which are in flight and with whom, which are open. A project is picked up one ticket at a time.
-- **Follow every link** in the description and the comments: a Linear document, a Notion page, a Slack thread, a Datadog dashboard or monitor, a GitHub PR, a spreadsheet. Read them. Anything you cannot open (a Loom, a screenshot, a private link) goes in **Not read** — never guess at its contents.
+- **Issue**: `get_issue` (description, state, assignee, labels, project, cycle, parent, sub-issues, links, attachments), then `list_comments`. Read the **whole** thread. A later comment routinely narrows, widens, or withdraws the original ask, and the description is often stale. Note relations: what blocks it, what it blocks, duplicates.
+- **Project**: `get_project`, `list_issues` scoped to it, `list_milestones`, `list_documents` + `get_document`, `get_status_updates`. The issues are the work list: say which are done, which are in flight and with whom, which are open. A project is picked up one ticket at a time.
+- **Follow every link** in the description and the comments: a Linear document, a Notion page, a Slack thread, a Datadog dashboard or monitor, a GitHub PR, a spreadsheet. Read them. Anything you cannot open (a Loom, a screenshot, a private link) goes in **Not read**. Never guess at its contents.
 - Say who filed it and when, and whether it came from a customer, an incident, or a teammate. Quote the sentence that states the actual ask.
 
 ## The code as it stands
@@ -36,7 +36,7 @@ Linear MCP, in this order:
 
 - PRs naming the key, in every affected repo: `gh pr list -R envoy-ai/<repo> --search "<KEY>" --state all --json number,title,state,isDraft,mergedAt,mergeCommit,headRefName,baseRefName,author,url`. Keep the ones whose title, body, or branch carries the key; ignore promotion PRs ("promote development to staging", "Staging to prod").
 - For each: open or merged, who wrote it, which branch actually contains it (`git merge-base --is-ancestor <mergeCommit> origin/{development,staging,production}`), whether it has unresolved review threads, and which part of the ask it delivers.
-- **Local state**: `git branch -a --list "*<key-lowercase>*"` and `git worktree list --porcelain` in each repo. An existing branch or worktree makes step 2 a resume, not a fresh start — say so, and say whether it is behind its base or has uncommitted work.
+- **Local state**: `git branch -a --list "*<key-lowercase>*"` and `git worktree list --porcelain` in each repo. An existing branch or worktree makes step 2 a resume, not a fresh start. Say so, and say whether it is behind its base or has uncommitted work.
 
 ## Past work on it
 
@@ -62,7 +62,7 @@ Everything else in step 1 holds: no branch, no worktree, no edits to the repos, 
 The report is how the change would work once shipped, from the product side, the way `/impact` describes a finished PR (`~/.agents/skills/impact/SKILL.md`): who notices, what changes for them, what is left alone. It is the plan Aakif says go to, so step 2 builds what it describes. Exactly this shape:
 
 ```
-<KEY> — <title> · <state> · <n> PRs up · <n> calls for you
+<KEY>: <title> · <state> · <n> PRs up · <n> calls for you
 <one sentence: what picking this up would deliver, in product words>
 
 - <who notices>: <what changes for them>
@@ -95,18 +95,18 @@ Runs on the user's go. A go that names tickets works only those, in the order gi
 
 ## Decisions first
 
-The calls answered with the go are settled. Put the ones that did not fit in that round, and any new one found while planning, to the user in one round before touching code. Use the client's structured question tool when it has one (Claude Code: `AskUserQuestion`, up to 4 questions, 2–4 options each, the recommended option first and marked "(Recommended)", each option saying what the carrier, customer, or rep would experience). Otherwise ask in chat as a numbered list with lettered options and a recommendation, then stop and wait. Never ask about technical choices — naming, structure, where code lives, which helper to use, how to test it — decide those and note the rationale in the report. No open questions: say so in one line and continue.
+The calls answered with the go are settled. Put the ones that did not fit in that round, and any new one found while planning, to the user in one round before touching code. Use the client's structured question tool when it has one (Claude Code: `AskUserQuestion`, up to 4 questions, 2–4 options each, the recommended option first and marked "(Recommended)", each option saying what the carrier, customer, or rep would experience). Otherwise ask in chat as a numbered list with lettered options and a recommendation, then stop and wait. Never ask about technical choices (naming, structure, where code lives, which helper to use, how to test it). Decide those and note the rationale in the report. No open questions: say so in one line and continue.
 
 ## One ticket, one branch, one worktree
 
 Worked in dependency order, each shippable on its own. Never switch a main checkout's branch, and never `git stash`. A ticket whose PR a main checkout is already on is worked there, not in a new worktree (`Working style` in `~/.agents/AGENTS.md`).
 
 - Branch: `<firstname>/<key-lowercase>-<short-slug>` (the repo's convention, e.g. `aakif/eng-2149-verification-load-scope`).
-- `git -C ~/dev/<repo> fetch origin && git -C ~/dev/<repo> worktree add --no-track ~/dev/.claude/worktrees/<key-lowercase>-<slug> -b <branch> origin/<default-branch>` (`gh repo view --json defaultBranchRef` — development for backend, web and plugin). `--no-track` matters: without it the branch follows the default branch, a later `git pull` on it pulls `development`, and `/spotlight` refuses to switch a main checkout onto it. The first push sets its real upstream (below).
+- `git -C ~/dev/<repo> fetch origin && git -C ~/dev/<repo> worktree add --no-track ~/dev/.claude/worktrees/<key-lowercase>-<slug> -b <branch> origin/<default-branch>` (`gh repo view --json defaultBranchRef`: development for backend, web and plugin). `--no-track` matters: without it the branch follows the default branch, a later `git pull` on it pulls `development`, and `/spotlight` refuses to switch a main checkout onto it. The first push sets its real upstream (below).
 - Reuse a worktree already on that branch instead of making a second one. If it has uncommitted work or is behind its remote, report it and ask before touching it.
-- **Backend**: `poetry run poe worktree-bootstrap` from inside the worktree, and copy the gitignored `secrets/*.json` across. Never `poetry install` and never `docker compose` from a worktree — both belong to the main checkout. If the bootstrap fails or the repo has grown a requirement it misses, fixing the script is part of the work.
+- **Backend**: `poetry run poe worktree-bootstrap` from inside the worktree, and copy the gitignored `secrets/*.json` across. Never `poetry install` and never `docker compose` from a worktree. Both belong to the main checkout. If the bootstrap fails or the repo has grown a requirement it misses, fixing the script is part of the work.
 - **web / plugin / chat-ui**: `npm ci` in the worktree; link `chat-ui` per its `CHAT_UI.md` (web is a symlink to the repo root, plugin is an rsync of `dist`, built first).
-- Every read, edit, and command after this points at the **worktree path**, absolute. In parallel shell calls never use a bare `cd` — they share one working directory; use absolute paths or a `( cd X && … )` subshell.
+- Every read, edit, and command after this points at the **worktree path**, absolute. In parallel shell calls never use a bare `cd`: they share one working directory; use absolute paths or a `( cd X && … )` subshell.
 - A ticket spanning repos gets one worktree per repo, same branch name in each.
 
 ## Test-first wherever there is behaviour to pin
@@ -114,15 +114,15 @@ Worked in dependency order, each shippable on its own. Never switch a main check
 Red before green, every time the change has an observable behaviour:
 
 - **Code behaviour**: write the failing test first, run it, confirm it fails for the reason you expect, then write the code, then run it green. A test written after the fix proves nothing about the bug.
-- **Agent or prompt behaviour**: the eval scenario is the test. Add it (both polarities where relevant — should-fire and should-hold), run the target, watch it fail, then change the prompt or the node, then run it again. Measure it the way the "Measure" section of `~/.agents/skills/fix/evals.md` says (the shared rule): several trials, never one; the touched scenario's siblings and should-hold twins re-run beside it; an extraction change measured on the real node or the agent-loop target, not only the prompt target, because the two call the model differently. Never `xfail` an LLM behaviour; probabilistic behaviour gets `trials` + `min_pass_rate`.
+- **Agent or prompt behaviour**: the eval scenario is the test. Add it (both polarities where relevant: should-fire and should-hold), run the target, watch it fail, then change the prompt or the node, then run it again. Measure it the way the "Measure" section of `~/.agents/skills/fix/evals.md` says (the shared rule): several trials, never one; the touched scenario's siblings and should-hold twins re-run beside it; an extraction change measured on the real node or the agent-loop target, not only the prompt target, because the two call the model differently. Never `xfail` an LLM behaviour; probabilistic behaviour gets `trials` + `min_pass_rate`.
 - **A production bug**: the reproduction is the test, and an incident-born case becomes a scenario with `provenance: incident` and its `source_id`.
-- **Skip it** for a change with no observable behaviour — a rename, a docs edit, a dependency bump, a generated file — and say in the report which tickets skipped it and why.
+- **Skip it** for a change with no observable behaviour (a rename, a docs edit, a dependency bump, a generated file), and say in the report which tickets skipped it and why.
 - Never weaken a test, eval, lint rule, baseline, or type check to make something pass.
 - Run checks the way `Running checks` in `~/.agents/AGENTS.md` says: one batched test call per round, `-n 8` on the backend, only the failing ids while fixing, long runs in the background.
 
 ## Build
 
-The smallest change that delivers the ticket as laid out in step 1, built on what already exists (`Reuse before you build` in `~/.agents/AGENTS.md`): search for the helper, module, component or pattern before writing one, and widen it. If the code forces something the layout did not say (a carrier, customer or rep sees something different, a default changes, a new table or column it did not list, a new setting, page or notification type it did not list), stop that ticket and ask before building it. No drive-by refactors, no behaviour nobody asked for, no scope beyond the ask — a better idea found on the way is a line in the report or a drafted ticket the user approves before it is created (with an assignee, the user unless they name someone else; never unassigned), not a bonus commit. Follow the repo rules gathered in step 1: the migration workflow, prompt goldens regenerated deliberately and reviewed as the diff they are, `poe docs-export` for a v1 schema change, eval adapters mirrored when entrypoint state assembly moves, a monitor in the same PR for a new or renamed metric. Run the touched modules' tests as you go, the way `Running checks` in `~/.agents/AGENTS.md` says; CI runs the full ladder on the PR and, through `Eval gate`, only the scenario files the PR changed: a prompt or agent change that changes no scenario is graded by nothing until the nightly. A red check is fixed or reported, never skipped. Commit per ticket or per logical step, with the repo's commit convention and the session's attribution lines, staging specific files — never `git add -A`.
+The smallest change that delivers the ticket as laid out in step 1, built on what already exists (`Reuse before you build` in `~/.agents/AGENTS.md`): search for the helper, module, component or pattern before writing one, and widen it. If the code forces something the layout did not say (a carrier, customer or rep sees something different, a default changes, a new table or column it did not list, a new setting, page or notification type it did not list), stop that ticket and ask before building it. No drive-by refactors, no behaviour nobody asked for, no scope beyond the ask. A better idea found on the way is a line in the report or a drafted ticket the user approves before it is created (with an assignee, the user unless they name someone else; never unassigned), not a bonus commit. Follow the repo rules gathered in step 1: the migration workflow, prompt goldens regenerated deliberately and reviewed as the diff they are, `poe docs-export` for a v1 schema change, eval adapters mirrored when entrypoint state assembly moves, a monitor in the same PR for a new or renamed metric. Run the touched modules' tests as you go, the way `Running checks` in `~/.agents/AGENTS.md` says; CI runs the full ladder on the PR and, through `Eval gate`, only the scenario files the PR changed: a prompt or agent change that changes no scenario is graded by nothing until the nightly. A red check is fixed or reported, never skipped. Commit per ticket or per logical step, with the repo's commit convention and the session's attribution lines, staging specific files, never `git add -A`.
 
 ## Push and open a draft PR
 
@@ -130,19 +130,19 @@ Push the branch with `git -C <worktree> push -u origin <branch>`, so the branch 
 
 A draft PR in `envoyai-web`, `envoyai-chrome-plugin` or `envoyai-chat-ui`, or a backend draft PR that changes an email (its look or its words), then gets its screenshots, with no go to wait for: follow `~/.agents/skills/screenshots/SKILL.md` for it (real before/after screens posted on the ticket, the body's Screenshots section pointing there).
 
-Never mark it ready for review, never approve, never merge, never enable auto-merge, and never move the Linear ticket's state — those are the user's, always, and a finished PR is not an instruction to merge it.
+Never mark it ready for review, never approve, never merge, never enable auto-merge, and never move the Linear ticket's state. Those are the user's, always, and a finished PR is not an instruction to merge it.
 
 ## Report, then stop
 
 ```
-<KEY> — draft PR #<n> <url>
+<KEY>: draft PR #<n> <url>
 did: <what changed, one line per area>
 tests: <what ran, red-first or not, and the result>
 screenshots: <n posted on the ticket | no visible change | backend, no email changed>
 decisions I made: <technical calls and why, one line each>
 net new: <each new module, setting, table or screen and why nothing existing fit | nothing, all of it builds on what exists>
 not done: <skipped, blocked, or deliberately out of scope, and why>
-next: <the next ticket — say go> | /review <pr> before you read it, then /loop /fix <pr>
+next: <the next ticket, say go> | /review <pr> before you read it, then /loop /fix <pr>
 ```
 
 Then stop. Do not start the next ticket without a fresh go.

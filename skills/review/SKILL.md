@@ -80,24 +80,24 @@ A finding whose whole fix is paperwork (bring the ticket up to date, record a de
 ## Output
 Open with one line: `<n> blocking · <n> should fix · <n> polish`, or "No blocking issues". A follow-up opens with `Follow-up on <old short sha>..<new short sha>: ` before it, then adds **New since last review** (one line per new or changed commit: short sha and subject) and, when the new work touched any, **Earlier findings touched** (one line each: fixed or still stands); a second look has **Earlier findings** there instead, one line for every finding of the earlier review with its verdict. Everything below then covers the new work only.
 
-**Ask** — the ticket in one paragraph.
+**Ask**: the ticket in one paragraph.
 
-**Behavior ledger** — every observable change, each tagged INTENDED or UNREQUESTED, with `path:line`. Unrequested ones first.
+**Behavior ledger**: every observable change, each tagged INTENDED or UNREQUESTED, with `path:line`. Unrequested ones first.
 
-**Intent** — delivered / partial / not delivered, gaps first, then scope creep.
+**Intent**: delivered / partial / not delivered, gaps first, then scope creep.
 
-**Ticket notes** — one line per recorded difference between the ticket and what shipped: what the ticket still says, what shipped, where the decision is written. Leave the section out when there are none.
+**Ticket notes**: one line per recorded difference between the ticket and what shipped: what the ticket still says, what shipped, where the decision is written. Leave the section out when there are none.
 
-**Findings** — Blocking / Should fix / Polish, product findings before engineering findings within each tier. Each:
-- `path:line` — the issue, its trigger and consequence in one or two sentences. Fix: the smallest concrete change, or "delete". Verified by: what you ran or read; for a "missing" claim the search, for a "reaches this line" claim the entry point and the hops, for an "already exists" claim the existing one's `path:line`.
+**Findings**: Blocking / Should fix / Polish, product findings before engineering findings within each tier. Each:
+- `path:line`: the issue, its trigger and consequence in one or two sentences. Fix: the smallest concrete change, or "delete". Verified by: what you ran or read; for a "missing" claim the search, for a "reaches this line" claim the entry point and the hops, for an "already exists" claim the existing one's `path:line`.
 
-**Questions** — at most three, one line each: what could not be established and what would settle it. Leave the section out when there are none.
+**Questions**: at most three, one line each: what could not be established and what would settle it. Leave the section out when there are none.
 
-**Not verified** — tests not run (with the error), lint not run, assumptions inferred rather than checked, and any area of a large diff that did not get a full read.
+**Not verified**: tests not run (with the error), lint not run, assumptions inferred rather than checked, and any area of a large diff that did not get a full read.
 
-**Merge** — Ready to open (on an open PR: Ready to merge) / Fix first / Rethink, one sentence why. Ticket notes and questions alone never make it Fix first.
+**Merge**: Ready to open (on an open PR: Ready to merge) / Fix first / Rethink, one sentence why. Ticket notes and questions alone never make it Fix first.
 
-**Reviewed at** — the full head sha the review read, plus "with uncommitted changes" when it read them. `/post-review` marks the posted review with it.
+**Reviewed at**: the full head sha the review read, plus "with uncommitted changes" when it read them. `/post-review` marks the posted review with it.
 
 ## Record it
 Once the report is out, append one JSON line to the record file step 0 names (`mkdir -p ~/.agents/state/review` first): `{"reviewed_at": "<ISO time>", "repo": "<owner>/<repo>", "pr": <number or null>, "branch": "<head branch>", "head": "<full sha reviewed>", "base": "<base branch>", "base_sha": "<sha>", "kind": "full" or "follow-up", "since": "<last reviewed head or null>", "uncommitted": <true or false>, "report": "<the report as shown>"}`. Write it with a short script, never by hand-escaping the report on a command line. If the write is refused (an unattended run), go on without it: a posted review carries its head on GitHub.
