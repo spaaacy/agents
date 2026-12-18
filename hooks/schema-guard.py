@@ -22,6 +22,9 @@ One script, three entry points:
 - UserPromptSubmit (`--prompt`): him typing "approve schema" approves the newest pending request. Agents
   never ask for it (they use the question tool); it is his own shortcut.
 
+A branch stacked on another PR's branch carries that branch's approvals (`built_on`), so a column approved
+for the lower PR is not asked about again on the PR built on top of it.
+
 Only new and dropped tables and columns (and renames, which drop one name and add another) need approval;
 indexes, constraints, type changes and enum values do not. Anything it cannot read is let through, as
 docker-guard does: this stops an agent that forgot to ask, not someone working around it on purpose.
@@ -199,8 +202,33 @@ def approved(repo: str, branch: str) -> set[str]:
     return {c["change"] for c in data.get("changes", []) if isinstance(c, dict) and "change" in c}
 
 
-def unapproved(changes: set[str], repo: str, branch: str) -> list[str]:
-    ok = approved(repo, branch)
+def built_on(top: str | None, repo: str, branch: str) -> set[str]:
+    """Approvals this branch carries from the branches it is built on.
+
+    A PR stacked on another PR carries the lower PR's migration, approved for that branch: an approval
+    recorded for another branch counts here when that branch's tip (local, else origin's) is in this
+    branch's history. A branch beside it, never merged in, carries nothing.
+    """
+    if not top:
+        return set()
+    out: set[str] = set()
+    for path in (STATE / repo).glob("*.json"):
+        try:
+            other = json.loads(path.read_text()).get("branch")
+        except (OSError, ValueError):
+            continue
+        if not isinstance(other, str) or other == branch:
+            continue
+        for ref in (f"refs/heads/{other}", f"refs/remotes/origin/{other}"):
+            tip = git(top, "rev-parse", "--verify", "--quiet", ref)
+            if tip and git(top, "merge-base", "--is-ancestor", tip.strip(), "HEAD") is not None:
+                out |= approved(repo, other)
+                break
+    return out
+
+
+def unapproved(changes: set[str], repo: str, branch: str, top: str | None = None) -> list[str]:
+    ok = approved(repo, branch) | built_on(top, repo, branch)
     new_tables = {c.split(" ", 2)[2] for c in ok if c.startswith("add table ")}
 
     def covered(change: str) -> bool:
@@ -401,7 +429,7 @@ def check_file_write(event: dict) -> int:
     if not where:
         return 0
     top, repo, branch = where
-    missing = unapproved(migration_changes(new) - migration_changes(current), repo, branch)
+    missing = unapproved(migration_changes(new) - migration_changes(current), repo, branch, top)
     return refuse(repo, branch, missing, top) if missing else 0
 
 
@@ -418,7 +446,7 @@ def check_patch(event: dict, patch: str) -> int:
             continue
         added = "\n".join(line[1:] for line in body.splitlines() if line.startswith("+"))
         changes |= migration_changes(added) if kind == "Add" else regex_changes(added)
-    missing = unapproved(changes, repo, branch)
+    missing = unapproved(changes, repo, branch, top)
     return refuse(repo, branch, missing, top) if missing else 0
 
 
@@ -491,7 +519,7 @@ def check_shell(event: dict, cmd: str) -> int:
         changes = branch_changes(top, whole_worktree=sub == "commit")
         if changes is None:
             continue
-        missing = unapproved(changes, repo, branch)
+        missing = unapproved(changes, repo, branch, top)
         if missing:
             return refuse(repo, branch, missing, top)
     return 0

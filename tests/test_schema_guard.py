@@ -211,6 +211,34 @@ class Repo(unittest.TestCase):
         self.assertEqual(guard.unapproved({"add column notes.body", "add column offer.x"}, "envoyai-backend", "b"),
                          ["add column offer.x"])
 
+    def test_a_branch_stacked_on_an_approved_branch_carries_its_approval(self):
+        """A PR stacked on another PR carries the lower PR's migration, already approved for that branch."""
+        self.migration.write_text(ADD_COLUMN)
+        self.git("add", ".")
+        self.git("commit", "-qm", "lower PR's schema")
+        guard.record("envoyai-backend", "aakif/eng-1-thing", ["add column offer.held_at"], "test", None)
+        self.git("checkout", "-qb", "aakif/eng-2-stacked")
+        push = {"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": "git push"}}
+        self.assertIsNone(self.pre(push))
+        (self.repo / "alembic/versions/own.py").write_text(ADD_COLUMN.replace('"held_at"', '"own_note"'))
+        self.git("add", ".")
+        self.git("commit", "-qm", "own schema")
+        reason = self.pre(push)
+        self.assertIn("add column offer.own_note", reason)  # its own change still needs its own approval
+        self.assertNotIn("held_at", reason)
+
+    def test_an_approval_never_covers_a_branch_not_built_on_it(self):
+        self.migration.write_text(ADD_COLUMN)
+        self.git("add", ".")
+        self.git("commit", "-qm", "approved elsewhere")
+        guard.record("envoyai-backend", "aakif/eng-1-thing", ["add column offer.held_at"], "test", None)
+        self.git("checkout", "-qb", "aakif/eng-3-sibling", "origin/development")
+        (self.repo / "alembic/versions/same.py").write_text(ADD_COLUMN)
+        self.git("add", ".")
+        self.git("commit", "-qm", "same column, own branch")
+        reason = self.pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": "git push"}})
+        self.assertIn("add column offer.held_at", reason)
+
     def test_agents_cannot_write_approvals(self):
         target = guard.STATE / "envoyai-backend/x.json"
         self.assertIsNotNone(self.pre({"tool_name": "Write", "tool_input": {"file_path": str(target), "content": "{}"}}))
