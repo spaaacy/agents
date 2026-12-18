@@ -58,7 +58,8 @@ class Repo(unittest.TestCase):
     def push(self):
         return self.pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": "git push"}})
 
-    def answer(self, label, preview=f"branch: {BRANCH}\n\n- A carrier proposing a specific number is a BID."):
+    def answer(self, label, preview=f"branch: {BRANCH}\n\n- A carrier proposing a specific number is a BID.\n\n"
+               "results:\n- in_bid_001: 1/5 -> 5/5\n- guards: 5/5 -> 5/5"):
         question = "Approve this prompt change?"
         event = {"tool_name": "AskUserQuestion", "session_id": "s",
                  "tool_input": {"questions": [{"question": question, "header": "Prompt", "multiSelect": False,
@@ -131,9 +132,20 @@ class Repo(unittest.TestCase):
         self.assertIn("nothing was recorded", self.answer("Approve", preview="the new text"))
         self.assertIsNotNone(self.commit())
 
+    def test_an_approval_without_measured_results_records_nothing(self):
+        self.change_golden("proposing")
+        for preview in (f"branch: {BRANCH}\n\nthe new text", f"branch: {BRANCH}\n\nthe new text\n\nresults:\n"):
+            self.assertIn("No `results:` section", self.answer("Approve", preview=preview))
+        self.assertIsNotNone(self.commit())
+
+    def test_results_on_the_same_line_count(self):
+        self.change_golden("proposing")
+        self.assertIn("Recorded", self.answer("Approve", preview=f"branch: {BRANCH}\n\ntext\nresults: 5/5, was 1/5"))
+        self.assertIsNone(self.commit())
+
     def test_an_approval_for_another_branch_does_not_count(self):
         self.change_golden("proposing")
-        self.answer("Approve", preview="branch: aakif/eng-2-other\n\ntext")
+        self.answer("Approve", preview="branch: aakif/eng-2-other\n\ntext\n\nresults: 5/5")
         self.assertIsNotNone(self.commit())
 
     def test_an_untracked_golden_counts(self):

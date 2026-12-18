@@ -17,12 +17,14 @@ One script, three entry points, the shape of schema-guard.py (whose helpers it r
   the approvals folder: an agent never approves for him.
 - PostToolUse on the question tool (`--record`): a question headed "Prompt" that he answered with an
   option whose label starts with "Approve" grants one approval to the branch its `branch:` line names
-  (the option's preview, else its description, else the question text).
+  (the option's preview, else its description, else the question text), provided the same text carries a
+  `results:` section. The agent writes and measures the change before asking (2026-12-18), so he approves
+  measured results, never text alone.
 - UserPromptSubmit (`--prompt`): him typing "approve prompt" grants one to the newest refused branch.
 
 An approval covers one prompt change: the next commit or push whose golden change is new takes it, and
 the change it took stays approved (a rebase keeps it: the fingerprint is the branch's own changed lines,
-not where they sit). The next step of a smallest-first ladder is a new change and needs its own.
+not where they sit). A later change to the prompt on the same branch is a new change and needs its own.
 Anything it cannot read is let through, as schema-guard does.
 """
 from __future__ import annotations
@@ -142,17 +144,21 @@ def refuse(repo: str, branch: str, files: list[str], cwd: str | None) -> int:
         pass
     return sg.deny(
         f"Blocked by ~/.agents/hooks/prompt-guard.py: branch {branch} ({repo}) changes what an agent's model "
-        f"reads ({', '.join(files)}) and Aakif has not approved this change. A prompt change is his call, like "
-        "a schema change (`Working style` in ~/.agents/AGENTS.md): failing evals first, then the smallest "
-        "change, proposed as exact text. Stop and ask him now with your structured question tool "
-        "(AskUserQuestion in Claude Code, request_user_input in Codex), never a typed phrase or a status update. "
-        "Header \"Prompt\"; the question says what the agent gets wrong today and what the evals measured; "
-        "options: one labelled \"Approve\" whose preview starts with the line "
-        f"`branch: {branch}` followed by the exact text being added or changed (in request_user_input, whose "
-        "options have no preview, that goes at the end of the question text), and one that leaves the prompt "
-        "as it is. One approval covers one change: retry once he has approved, and ask again for the next step. "
-        "If the golden change came from development rather than this branch, run `git fetch origin development` "
-        "and retry. A run with nobody to ask stops here and reports what it would change."
+        f"reads ({', '.join(files)}) and Aakif has not approved this change. A prompt change is committed only "
+        "with his approval of the exact text and its measured results (`Working style` in ~/.agents/AGENTS.md): "
+        "failing evals first, committed before the prompt is touched; then you try the smallest changes "
+        "yourself, measure each with independent runs (never one batch), and keep only what clears the bar. "
+        "Then ask him once with your structured question tool (AskUserQuestion in Claude Code, "
+        "request_user_input in Codex), never a typed phrase or a status update. Header \"Prompt\"; the question "
+        "says what the agent gets wrong today and what changed; options: one labelled \"Approve\" whose preview "
+        f"starts with the line `branch: {branch}`, then the exact text being added or changed, then a "
+        "`results:` section with the measured before and after (target scenarios, guards and neighbours, with "
+        "trial counts) and the steps tried and dropped (in request_user_input, whose options have no preview, "
+        "all of that goes at the end of the question text), and one that leaves the prompt as it is. An "
+        "approval without `results:` is not recorded. One approval covers one change: retry once he has "
+        "approved. If the golden change came from development rather than this branch, run "
+        "`git fetch origin development` and retry. A run with nobody to ask stops here and reports what it "
+        "would change, with its results."
     )
 
 
@@ -223,6 +229,12 @@ def _branch_of(text: str) -> tuple[str | None, str]:
     return (branch.group(1) if branch else None), (repo.group(1) if repo else sg.REPO)
 
 
+def _has_results(text: str) -> bool:
+    """A `results:` line with something measured after it, on the same line or the lines below."""
+    found = re.search(r"^\s*results:(.*)$", text, re.M | re.I | re.S)
+    return bool(found and found.group(1).strip())
+
+
 def record_question(event: dict) -> int:
     tin = event.get("tool_input") or {}
     if isinstance(tin, str):
@@ -246,15 +258,20 @@ def record_question(event: dict) -> int:
             continue
         option = next((o for o in q.get("options") or []
                        if isinstance(o, dict) and str(o.get("label", "")).strip() == label.strip()), {})
-        branch, repo = None, sg.REPO
+        branch, repo, carrier = None, sg.REPO, ""
         for text in (option.get("preview"), option.get("description"), q.get("question")):
             if text:
                 branch, repo = _branch_of(str(text))
                 if branch:
+                    carrier = str(text)
                     break
         if not branch:
             notes.append("No `branch:` line in the Approve option's preview or the question, so nothing was "
                          "recorded.")
+            continue
+        if not _has_results(carrier):
+            notes.append("No `results:` section beside the `branch:` line, so nothing was recorded: he approves "
+                         "measured results, not text alone. Measure the change and ask again with the numbers.")
             continue
         grant(repo, branch, str(event.get("tool_name") or "question"), event.get("session_id"))
         notes.append(f"Recorded Aakif's approval of one prompt change on {branch}.")
